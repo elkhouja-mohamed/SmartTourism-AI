@@ -1,84 +1,13 @@
-
-# ==============================
-# Python
-# ==============================
+.venv/
 __pycache__/
 *.py[cod]
-*.pyo
-*.pyd
-*.so
-*.egg-info/
-dist/
-build/
-
-# ==============================
-# Environnements virtuels
-# ==============================
-.venv/
-venv/
-env/
-ENV/
-
-# ==============================
-# Variables sensibles
-# ==============================
 .env
-.env.*
-!.env.example
-*.pem
-*.key
-
-# ==============================
-# IDE et éditeurs
-# ==============================
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-
-# ==============================
-# Tests et qualité
-# ==============================
 .pytest_cache/
 .ruff_cache/
-.mypy_cache/
-.coverage
-htmlcov/
-
-# ==============================
-# Jupyter Notebook
-# ==============================
-.ipynb_checkpoints/
-
-# ==============================
-# Logs
-# ==============================
 logs/
-*.log
-
-# ==============================
-# Données temporaires
-# ==============================
 data/raw/*
 data/processed/*
 !data/raw/.gitkeep
 !data/processed/.gitkeep
-
-# ==============================
-# Streamlit
-# ==============================
-.streamlit/secrets.toml
-
-# ==============================
-# Bases de données locales
-# ==============================
-*.sqlite
-*.sqlite3
-*.db
-
-# ==============================
-# Système d'exploitation
-# ==============================
-.DS_Store
-Thumbs.db
+.idea/
+.vscode/
