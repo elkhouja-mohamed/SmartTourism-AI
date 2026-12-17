@@ -1,0 +1,38 @@
+# Google Gemini
+google-genai
+langchain-google-genai
+
+# Agent intelligent
+langgraph
+langchain-core
+
+# Backend
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+
+# Base de données
+sqlalchemy
+psycopg[binary]
+
+# Interface
+streamlit
+folium
+streamlit-folium
+
+# Données et géolocalisation
+pandas
+numpy
+httpx
+requests
+geopy
+
+# Configuration et logs
+python-dotenv
+loguru
+
+# Tests et qualité
+pytest
+pytest-asyncio
+ruff

@@ -1,0 +1,4 @@
+# Recherche sémantique et RAG
+sentence-transformers
+pgvector
+scikit-learn
