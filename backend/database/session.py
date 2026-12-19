@@ -133,3 +133,15 @@ def session_scope(
         raise
     finally:
         session.close()
+
+
+def get_db() -> Iterator[Session]:
+    """Dépendance FastAPI fournissant une session par requête HTTP."""
+    session = get_session_factory()()
+    try:
+        yield session
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()

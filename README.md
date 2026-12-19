@@ -36,6 +36,24 @@ uvicorn backend.main:app --reload
 streamlit run frontend/app.py
 ```
 
+## Authentification et espace utilisateur
+
+- Inscription (`/api/auth/signup`) : validation des champs, e-mail unique (insensible à la casse), mot de passe haché avec Argon2id.
+- Connexion (`/api/auth/login`) : jeton de session opaque stocké haché en base, cookie `HttpOnly` (`smart_tourism_session`) et en-tête `Authorization: Bearer`.
+- Routes protégées : `/api/auth/me`, `/api/history`, `/api/history/{entry_id}`. L'utilisateur est toujours déduit du jeton de session, jamais d'un `user_id` envoyé par le client.
+- Déconnexion (`/api/auth/logout`) : révocation de la session côté serveur et suppression du cookie.
+- Historique personnel : chaque appel authentifié à `/api/agent/ask` enregistre automatiquement l'interaction (type d'activité, destination, demande, réponse) pour l'utilisateur connecté.
+- Tables : `users`, `user_sessions`, `user_history` (relation One-to-Many `users` → `user_history`).
+
+Variables optionnelles dans `.env` : `AUTH_SESSION_DURATION_HOURS` (24 par défaut), `AUTH_COOKIE_NAME`, `AUTH_COOKIE_SECURE=true` en production HTTPS.
+
+## Tests
+
+```bash
+.venv/bin/python -m pytest -q
+.venv/bin/ruff check . --exclude .venv
+```
+
 ## Architecture
 
 - `backend/core/config.py` : configuration centralisée (`.env`, `pydantic-settings`)
@@ -55,8 +73,17 @@ streamlit run frontend/app.py
 - `tools/pipeline.py` : pipeline collecte → normalisation → export → base
 - `tools/cli.py` : interface en ligne de commande de collecte et consultation
 - `backend/database/session.py` : connexion PostgreSQL/SQLite et sessions
-- `backend/database/models.py` : table SQLAlchemy `places`
+- `backend/database/models.py` : tables SQLAlchemy `places`, `users`, `user_sessions`, `user_history`
 - `backend/database/repository.py` : enregistrement (upsert) et lecture des lieux
+- `backend/database/auth_repository.py` : utilisateurs, sessions et historique personnel
+- `backend/core/security.py` : hachage Argon2id et jetons de session
+- `backend/api/routes_auth.py` : inscription, connexion, déconnexion, profil
+- `backend/api/routes_history.py` : consultation et suppression de l'historique personnel
+- `backend/api/dependencies.py` : résolution de l'utilisateur authentifié
+- `backend/schemas/auth.py` : schémas Pydantic d'authentification et d'historique
+- `frontend/app.py` : application Streamlit (Login, Sign Up, Assistant, Mon espace)
+- `frontend/api_client.py` : client HTTP du frontend vers l'API
+- `frontend/views/` : pages Login, Sign Up, Assistant et espace personnel
 
 ## Collecte et préparation des données (Phase 2)
 

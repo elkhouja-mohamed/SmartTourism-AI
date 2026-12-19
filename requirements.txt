@@ -11,6 +11,8 @@ fastapi
 uvicorn[standard]
 pydantic
 pydantic-settings
+email-validator
+argon2-cffi
 
 # Base de données
 sqlalchemy

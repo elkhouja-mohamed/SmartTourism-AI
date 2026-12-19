@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_temperature: float = 0.2
 
+    # Authentification et sessions
+    auth_session_duration_hours: int = 24
+    auth_cookie_name: str = "smart_tourism_session"
+    auth_cookie_secure: bool = False
+
     # Sources de données touristiques
     nominatim_url: str = "https://nominatim.openstreetmap.org"
     overpass_url: str = "https://overpass-api.de/api/interpreter"

@@ -1,58 +1,217 @@
-import os
+"""Application Streamlit Smart Tourism AI avec authentification."""
 
-import requests
+import sys
+from pathlib import Path
+
 import streamlit as st
+
+# Permet les imports `from frontend...` quel que soit le répertoire courant.
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from frontend import api_client
+from frontend.views.agent_chat import render_agent_chat
+from frontend.views.login import render_login
+from frontend.views.signup import render_signup
+from frontend.views.user_space import render_user_space
 
 st.set_page_config(
     page_title="Smart Tourism AI",
     page_icon="🌍",
     layout="wide",
+    initial_sidebar_state="expanded",
 )
 
-API_URL = os.getenv("API_URL", "http://localhost:8000")
+_CSS = """
+<style>
+    .stApp {
+        background: linear-gradient(135deg, #f4fbfa 0%, #eef4ff 100%);
+    }
+    [data-testid="stSidebar"] {
+        background: linear-gradient(180deg, #0b3b3c 0%, #0f5132 100%);
+    }
+    [data-testid="stSidebar"] h1,
+    [data-testid="stSidebar"] h2,
+    [data-testid="stSidebar"] h3,
+    [data-testid="stSidebar"] p,
+    [data-testid="stSidebar"] span,
+    [data-testid="stSidebar"] label,
+    [data-testid="stSidebar"] div[data-testid="stCaptionContainer"] {
+        color: #f1f5f9 !important;
+    }
+    [data-testid="stSidebar"] .stButton > button {
+        background: rgba(255, 255, 255, 0.10);
+        border: 1px solid rgba(255, 255, 255, 0.35);
+        color: #ffffff;
+        border-radius: 10px;
+    }
+    [data-testid="stSidebar"] .stButton > button:hover {
+        background: rgba(255, 255, 255, 0.20);
+        border-color: #ffffff;
+    }
+    div[data-testid="stForm"] {
+        background: #ffffff;
+        border: 1px solid #dbe7e5;
+        border-radius: 18px;
+        padding: 1.6rem;
+        box-shadow: 0 12px 30px rgba(15, 61, 62, 0.08);
+    }
+    .stButton > button[kind="primary"] {
+        background: #0f766e;
+        border-color: #0f766e;
+        border-radius: 10px;
+        font-weight: 600;
+    }
+    .stButton > button[kind="primary"]:hover {
+        background: #0d5f59;
+        border-color: #0d5f59;
+    }
+    h1, h2, h3 {
+        color: #0f3d3e;
+    }
+</style>
+"""
+st.markdown(_CSS, unsafe_allow_html=True)
 
-st.title("Smart Tourism AI")
-st.write("Bienvenue dans votre assistant intelligent de tourisme.")
+for key, default in (
+    ("auth_token", None),
+    ("auth_user", None),
+    ("auth_view", "login"),
+    ("auth_notice", None),
+    ("nav", "agent"),
+):
+    st.session_state.setdefault(key, default)
 
-with st.form("agent_form"):
-    query = st.text_input(
-        "Votre demande",
-        placeholder="Ex : Planifie 3 jours à Marrakech, que visiter et où manger ?",
+
+def _clear_auth_state() -> None:
+    st.session_state.pop("auth_token", None)
+    st.session_state.pop("auth_user", None)
+    st.session_state.pop("last_agent_result", None)
+
+
+def _handle_auth_success(data: dict) -> None:
+    user = data.get("user") or {}
+    st.session_state["auth_token"] = data.get("access_token")
+    st.session_state["auth_user"] = user
+    st.session_state["nav"] = "agent"
+    st.session_state["auth_notice"] = (
+        f"Connexion réussie. Bienvenue {user.get('first_name', '')} !"
     )
-    submitted = st.form_submit_button("Demander à l'agent")
+    st.rerun()
 
-if submitted:
-    if not query.strip():
-        st.warning("Veuillez saisir une demande.")
-    else:
+
+def _expire_session() -> None:
+    _clear_auth_state()
+    st.session_state["auth_view"] = "login"
+    st.session_state["auth_notice"] = (
+        "Votre session a expiré. Merci de vous reconnecter."
+    )
+    st.rerun()
+
+
+def _logout() -> None:
+    token = st.session_state.get("auth_token")
+    if token:
         try:
-            response = requests.post(
-                f"{API_URL}/api/agent/ask",
-                json={"query": query},
-                timeout=120,
+            api_client.logout(token)
+        except api_client.ApiError:
+            pass
+    _clear_auth_state()
+    st.session_state["auth_view"] = "login"
+    st.rerun()
+
+
+# Validation de la session existante auprès du backend.
+token = st.session_state.get("auth_token")
+if token:
+    try:
+        st.session_state["auth_user"] = api_client.me(token)
+    except api_client.ApiError as exc:
+        if exc.status_code == 401:
+            _clear_auth_state()
+            st.session_state["auth_notice"] = (
+                "Votre session a expiré. Merci de vous reconnecter."
             )
-            response.raise_for_status()
-            data = response.json()
-        except requests.RequestException as exc:
-            st.error(f"Impossible de contacter l'API : {exc}")
+            token = None
         else:
-            st.subheader("Réponse de l'agent")
-            st.write(data.get("response", ""))
+            st.error(exc.message)
+            st.stop()
 
-            col1, col2, col3 = st.columns(3)
-            col1.metric("Intention", data.get("intent", "-"))
-            col2.metric("Confiance", f"{data.get('confidence', 0):.2f}")
-            col3.metric("Source", data.get("analysis_source", "-"))
 
-            places = data.get("places") or []
-            if places:
-                st.subheader("Lieux trouvés")
-                for place in places:
-                    st.markdown(
-                        f"- **{place.get('name')}** ({place.get('category')})"
-                        + (f" — {place['address']}" if place.get("address") else "")
-                    )
+def _render_auth_screen() -> None:
+    st.markdown(
+        """
+        <div style="text-align: center; padding: 1.2rem 0 0.6rem;">
+            <div style="font-size: 3rem;">🌍</div>
+            <h1 style="margin-bottom: 0.2rem; color: #0f3d3e;">Smart Tourism AI</h1>
+            <p style="color: #476a6a; font-size: 1.05rem;">
+                Votre assistant de voyage intelligent, personnel et sécurisé.
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
-            with st.expander("Étapes de l'agent"):
-                for step in data.get("steps", []):
-                    st.write(f"• {step}")
+    notice = st.session_state.pop("auth_notice", None)
+    if notice:
+        st.info(notice)
+
+    _, center, _ = st.columns([1, 1.15, 1])
+    with center:
+        nav_col_1, nav_col_2 = st.columns(2)
+        with nav_col_1:
+            if st.button(
+                "Connexion",
+                type="primary" if st.session_state["auth_view"] == "login" else "secondary",
+                width="stretch",
+            ):
+                st.session_state["auth_view"] = "login"
+                st.rerun()
+        with nav_col_2:
+            if st.button(
+                "Créer un compte",
+                type="primary" if st.session_state["auth_view"] == "signup" else "secondary",
+                width="stretch",
+            ):
+                st.session_state["auth_view"] = "signup"
+                st.rerun()
+
+        if st.session_state["auth_view"] == "signup":
+            render_signup(_handle_auth_success)
+        else:
+            render_login(_handle_auth_success)
+
+
+user = st.session_state.get("auth_user")
+if not token or not user:
+    _render_auth_screen()
+    st.stop()
+
+with st.sidebar:
+    st.markdown("## 🌍 Smart Tourism AI")
+    st.markdown(f"**{user.get('first_name', '')} {user.get('last_name', '')}**")
+    st.caption(user.get("email", ""))
+    st.divider()
+
+    nav = st.radio(
+        "Navigation",
+        options=["agent", "espace"],
+        format_func=lambda value: (
+            "Assistant" if value == "agent" else "Mon espace"
+        ),
+        key="nav",
+        label_visibility="collapsed",
+    )
+    st.divider()
+    if st.button("Se déconnecter", width="stretch"):
+        _logout()
+
+notice = st.session_state.pop("auth_notice", None)
+if notice:
+    st.success(notice)
+
+if nav == "espace":
+    render_user_space(token, user, _expire_session)
+else:
+    render_agent_chat(token, _expire_session)
