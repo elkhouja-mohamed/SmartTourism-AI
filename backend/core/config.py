@@ -1,0 +1,65 @@
+"""Configuration centralisée de l'application.
+
+Toutes les variables d'environnement sont lues depuis le fichier .env
+à la racine du projet et exposées via un objet `Settings` typé.
+"""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+ENV_FILE = PROJECT_ROOT / ".env"
+
+
+class Settings(BaseSettings):
+    """Paramètres de l'application Smart Tourism AI."""
+
+    model_config = SettingsConfigDict(
+        env_file=ENV_FILE,
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # Application
+    app_name: str = "Smart Tourism AI"
+    app_env: str = "development"
+    debug: bool = False
+
+    # API
+    api_host: str = "0.0.0.0"
+    api_port: int = 8000
+
+    # Google Gemini
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_temperature: float = 0.2
+
+    # Sources de données touristiques
+    nominatim_url: str = "https://nominatim.openstreetmap.org"
+    overpass_url: str = "https://overpass-api.de/api/interpreter"
+    nominatim_user_agent: str = "SmartTourismAI/0.1 (educational project)"
+    http_timeout_seconds: float = 15.0
+    overpass_timeout_seconds: float = 8.0
+    overpass_radius_meters: int = 3000
+
+    # Base de données (préparée pour les étapes suivantes)
+    db_host: str = "localhost"
+    db_port: int = 5432
+    db_name: str = "smart_tourism"
+    db_user: str = "postgres"
+    db_password: str = ""
+    database_url: str = ""
+
+    @property
+    def gemini_configured(self) -> bool:
+        """Indique si une clé Gemini non vide est disponible."""
+        return bool(self.gemini_api_key.strip())
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Retourne l'instance unique des paramètres (mise en cache)."""
+    return Settings()
