@@ -70,6 +70,22 @@ def test_query_overpass_returns_empty_when_all_endpoints_fail(monkeypatch):
     assert overpass.query_overpass("query") == []
 
 
+def test_query_overpass_disabled_skips_network(monkeypatch):
+    from backend.core.config import Settings
+
+    calls = []
+
+    def fake_post(url, **kwargs):
+        calls.append(url)
+        raise AssertionError("Aucun appel réseau attendu")
+
+    monkeypatch.setattr(overpass, "get_settings", lambda: Settings(overpass_enabled=False))
+    monkeypatch.setattr(overpass.httpx, "post", fake_post)
+
+    assert overpass.query_overpass("query") == []
+    assert calls == []
+
+
 def test_query_overpass_skips_requests_during_cooldown(monkeypatch):
     calls = []
 
@@ -251,6 +267,43 @@ def test_search_pois_nominatim_parses_and_filters(monkeypatch):
     assert places[0].opening_hours == "9-18"
     assert places[1].category == "monument"
     assert places[1].address == "Monument B, Marrakech"
+
+
+def test_search_pois_nominatim_skips_unnamed_results(monkeypatch):
+    def fake_get(url, params=None, **kwargs):
+        return FakeResponse(
+            [
+                {
+                    "name": "",
+                    "category": "leisure",
+                    "type": "park",
+                    "lat": "31.99",
+                    "lon": "-5.99",
+                    "display_name": "Boumalne Dadès, Maroc",
+                },
+                {
+                    "name": "Kasbah",
+                    "category": "historic",
+                    "type": "castle",
+                    "lat": "31.98",
+                    "lon": "-5.98",
+                    "display_name": "Kasbah, Boumalne Dadès, Maroc",
+                },
+            ]
+        )
+
+    monkeypatch.setattr(geocoding.httpx, "get", fake_get)
+
+    places = geocoding.search_pois_nominatim(
+        31.99,
+        -5.99,
+        keywords=["park"],
+        radius_meters=3000,
+        limit=5,
+        allowed_categories={"leisure", "historic"},
+    )
+
+    assert [place.name for place in places] == ["Kasbah"]
 
 
 def test_find_tourism_places_falls_back_to_nominatim(monkeypatch):

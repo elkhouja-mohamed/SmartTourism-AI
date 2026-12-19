@@ -135,7 +135,9 @@ def search_pois_nominatim(
                 continue
 
             display_name = item.get("display_name") or ""
-            name = item.get("name") or display_name.split(",")[0].strip()
+            # Un POI sans nom ne doit pas être publié avec le nom de la ville
+            # déduit de `display_name` : cela inventerait une information.
+            name = (item.get("name") or "").strip()
             if not name or name in seen_names:
                 continue
 

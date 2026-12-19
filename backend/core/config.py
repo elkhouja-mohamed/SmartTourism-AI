@@ -42,7 +42,8 @@ class Settings(BaseSettings):
     overpass_url: str = "https://overpass-api.de/api/interpreter"
     nominatim_user_agent: str = "SmartTourismAI/0.1 (educational project)"
     http_timeout_seconds: float = 15.0
-    overpass_timeout_seconds: float = 8.0
+    overpass_enabled: bool = True
+    overpass_timeout_seconds: float = 5.0
     overpass_radius_meters: int = 3000
 
     # Base de données (préparée pour les étapes suivantes)

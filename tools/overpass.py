@@ -62,11 +62,14 @@ def query_overpass(query: str) -> list[dict[str, Any]]:
     """Exécute une requête Overpass QL avec repli sur d'autres instances."""
     global _overpass_unavailable_until
 
+    settings = get_settings()
+    if not settings.overpass_enabled:
+        logger.debug("Overpass désactivé par configuration, repli immédiat.")
+        return []
+
     if time.monotonic() < _overpass_unavailable_until:
         logger.debug("Overpass en cooldown, requête ignorée temporairement.")
         return []
-
-    settings = get_settings()
     headers = {
         "User-Agent": settings.nominatim_user_agent,
         "Accept": "application/json",
