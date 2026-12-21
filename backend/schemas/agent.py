@@ -24,7 +24,12 @@ class AgentRequest(BaseModel):
 
 
 class AgentResponse(BaseModel):
-    """Réponse structurée de l'agent intelligent."""
+    """Réponse structurée de l'agent intelligent.
+
+    Les champs `program`, `budget_report` et `budget_validation` exposent le
+    résultat du moteur de planification afin que le frontend puisse afficher
+    l'itinéraire, la carte et la ventilation budgétaire sans rejouer l'agent.
+    """
 
     query: str
     language: str = "fr"
@@ -35,3 +40,12 @@ class AgentResponse(BaseModel):
     places: list[Place] = Field(default_factory=list)
     response: str
     steps: list[str] = Field(default_factory=list)
+
+    # Résultats structurés du moteur de planification
+    program: dict[str, Any] | None = None
+    budget_report: dict[str, Any] | None = None
+    budget_validation: dict[str, Any] | None = None
+    budget_alternatives: dict[str, Any] | None = None
+    modification: dict[str, Any] | None = None
+    modification_result: dict[str, Any] | None = None
+    tool_results: list[dict[str, Any]] = Field(default_factory=list)

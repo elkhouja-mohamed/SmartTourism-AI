@@ -213,3 +213,129 @@ def delete_history_item(token: str, entry_id: int) -> None:
         token=token,
         timeout=30,
     )
+
+
+def get_dashboard(token: str) -> dict[str, Any]:
+    """Retourne les statistiques et activités récentes de l'utilisateur."""
+    return _request(
+        "GET",
+        "/api/dashboard",
+        token=token,
+        timeout=30,
+    )
+
+
+def plan_trip(
+    token: str,
+    *,
+    destination: str,
+    days: int,
+    budget: float | None = None,
+    currency: str = "MAD",
+    interests: list[str] | None = None,
+    constraints: list[str] | None = None,
+    conversation_id: int | None = None,
+    title: str | None = None,
+) -> dict[str, Any]:
+    """Génère un itinéraire complet via le moteur de planification."""
+    payload: dict[str, Any] = {
+        "destination": destination,
+        "days": int(days),
+        "currency": currency,
+        "interests": list(interests or []),
+        "constraints": list(constraints or []),
+    }
+    if budget is not None:
+        payload["budget"] = float(budget)
+    if conversation_id is not None:
+        payload["conversation_id"] = int(conversation_id)
+    if title:
+        payload["title"] = title
+    return _request(
+        "POST",
+        "/api/planning/plan",
+        token=token,
+        json=payload,
+    )
+
+
+def estimate_budget(
+    token: str,
+    *,
+    destination: str,
+    days: int,
+    budget: float | None = None,
+    currency: str = "MAD",
+    conversation_id: int | None = None,
+) -> dict[str, Any]:
+    """Demande une estimation budgétaire à l'agent."""
+    payload: dict[str, Any] = {
+        "destination": destination,
+        "days": int(days),
+        "currency": currency,
+    }
+    if budget is not None:
+        payload["budget"] = float(budget)
+    if conversation_id is not None:
+        payload["conversation_id"] = int(conversation_id)
+    return _request(
+        "POST",
+        "/api/planning/budget",
+        token=token,
+        json=payload,
+    )
+
+
+def get_latest_plan(token: str) -> dict[str, Any]:
+    """Retourne le dernier itinéraire enregistré de l'utilisateur."""
+    return _request(
+        "GET",
+        "/api/planning/latest",
+        token=token,
+        timeout=30,
+    )
+
+
+def update_profile(
+    token: str,
+    *,
+    first_name: str | None = None,
+    last_name: str | None = None,
+    email: str | None = None,
+) -> dict[str, Any]:
+    """Met à jour les informations personnelles de l'utilisateur."""
+    payload: dict[str, Any] = {}
+    if first_name is not None:
+        payload["first_name"] = first_name
+    if last_name is not None:
+        payload["last_name"] = last_name
+    if email is not None:
+        payload["email"] = email
+    return _request(
+        "PATCH",
+        "/api/auth/me",
+        token=token,
+        json=payload,
+        timeout=30,
+    )
+
+
+def change_password(
+    token: str,
+    *,
+    current_password: str,
+    new_password: str,
+    confirm_new_password: str,
+) -> dict[str, Any]:
+    """Change le mot de passe de l'utilisateur connecté."""
+    return _request(
+        "POST",
+        "/api/auth/change-password",
+        token=token,
+        json={
+            "current_password": current_password,
+            "new_password": new_password,
+            "confirm_new_password": confirm_new_password,
+        },
+        timeout=30,
+    )

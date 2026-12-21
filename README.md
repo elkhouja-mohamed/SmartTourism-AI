@@ -68,6 +68,28 @@ Routes protégées :
 - `DELETE /api/conversations/{id}` : supprimer une conversation ;
 - `POST /api/conversations/{id}/messages` : envoyer un message à l'agent et sauvegarder l'échange.
 
+## Planification, budget et cartes interactives
+
+Le frontend propose quatre espaces complémentaires dans la barre latérale :
+
+- **Tableau de bord** : statistiques personnelles (conversations, messages, itinéraires, destinations), activités récentes, conversations récentes et aperçu du dernier itinéraire avec carte et budget ;
+- **Assistant** : conversation libre avec l'agent, enrichie d'une carte interactive, de l'itinéraire jour par jour et du rapport budgétaire lorsqu'ils sont disponibles ;
+- **Planification** : formulaire structuré (destination, durée, budget, devise, préférences, contraintes) qui génère un itinéraire complet, sa carte Folium/OpenStreetMap, son budget et des alternatives en cas de dépassement ;
+- **Budget** : rapport du dernier séjour (coût des prix explicites, estimation indicative, budget défini, budget restant, ventilation par catégorie, éléments sans prix) et formulaire d'estimation rapide.
+
+Les cartes sont construites avec **Folium** sur des tuiles **OpenStreetMap** : marqueurs colorés par catégorie (culture, nature, restaurants, hébergements, activités, shopping), légende, popups détaillés avec adresse/horaires/prix/source, contrôle des calques et tracés des déplacements de chaque journée lorsqu'un programme est disponible.
+
+Routes protégées ajoutées :
+
+- `POST /api/planning/plan` : générer un itinéraire complet et le persister dans une conversation ;
+- `POST /api/planning/budget` : estimer le budget d'un séjour ;
+- `GET /api/planning/latest` : récupérer le dernier itinéraire de l'utilisateur ;
+- `GET /api/dashboard` : statistiques, activités récentes et dernier itinéraire ;
+- `PATCH /api/auth/me` : mettre à jour prénom, nom et adresse e-mail ;
+- `POST /api/auth/change-password` : changer le mot de passe après vérification de l'ancien.
+
+Les routes de planification réutilisent le graphe LangGraph et les outils existants ; elles ne dupliquent ni la recherche de lieux ni le calcul du budget. Chaque tour d'agent est centralisé dans `backend/api/agent_turn.py` et les messages assistant conservent les détails structurés (`program`, `budget_report`, `budget_validation`, `places`, `steps`, `entities`, `thread_id`) pour être restitués à la reconnexion.
+
 ## Agent autonome LangGraph et mémoire
 
 Le graphe compilé (`ai_agent/graph.py`) orchestre un véritable agent, et non un
@@ -223,6 +245,12 @@ Tests dédiés au workflow et à la mémoire :
 .venv/bin/python -m pytest tests/test_graph.py tests/test_memory.py tests/test_conversations.py -q
 ```
 
+Tests des nouvelles fonctionnalités (planification, tableau de bord, profil, cartes et frontend) :
+
+```bash
+.venv/bin/python -m pytest tests/test_planning.py tests/test_dashboard.py tests/test_profile.py tests/test_map_view.py tests/test_frontend_app.py -q
+```
+
 ## Architecture
 
 - `backend/core/config.py` : configuration centralisée (`.env`, `pydantic-settings`)
@@ -260,15 +288,24 @@ Tests dédiés au workflow et à la mémoire :
 - `backend/database/auth_repository.py` : utilisateurs, sessions et historique personnel
 - `backend/database/conversation_repository.py` : conversations, messages et isolation par utilisateur
 - `backend/core/security.py` : hachage Argon2id et jetons de session
-- `backend/api/routes_auth.py` : inscription, connexion, déconnexion, profil
+- `backend/api/routes_auth.py` : inscription, connexion, déconnexion, profil et mot de passe
+- `backend/api/routes_planning.py` : planification de séjour et estimation budgétaire
+- `backend/api/routes_dashboard.py` : tableau de bord personnel
+- `backend/api/agent_turn.py` : exécution et persistance centralisées d'un tour d'agent
 - `backend/api/routes_conversations.py` : conversation, messages et appel contextualisé à l'agent
 - `backend/api/routes_history.py` : consultation et suppression de l'historique personnel
 - `backend/api/dependencies.py` : résolution de l'utilisateur authentifié
-- `backend/schemas/auth.py` : schémas Pydantic d'authentification et d'historique
+- `backend/schemas/agent.py` : réponse structurée de l'agent (programme, budget, outils)
+- `backend/schemas/planning.py` : schémas de planification et de budget
+- `backend/schemas/dashboard.py` : schémas du tableau de bord
+- `backend/schemas/auth.py` : schémas Pydantic d'authentification, de profil et d'historique
 - `backend/schemas/conversation.py` : schémas Pydantic des conversations et messages
-- `frontend/app.py` : application Streamlit (Login, Sign Up, Assistant, Mon espace)
+- `frontend/app.py` : application Streamlit (Login, Sign Up, Tableau de bord, Assistant, Planification, Budget, Mon espace)
 - `frontend/api_client.py` : client HTTP du frontend vers l'API
-- `frontend/views/` : pages Login, Sign Up, Assistant conversationnel, barre latérale des conversations et espace personnel
+- `frontend/views/` : pages Login, Sign Up, Tableau de bord, Assistant conversationnel, Planification, Budget, barre latérale des conversations et espace personnel
+- `frontend/components/map_view.py` : cartes Folium/OpenStreetMap réutilisables (marqueurs, légende, popups, tracés)
+- `frontend/components/itinerary.py` : affichage jour par jour d'un programme et de ses sources
+- `frontend/components/budget_view.py` : synthèse budgétaire, budget restant et ventilation par catégorie
 - `frontend/components/copy_button.py` : bouton de copie des réponses de l'agent
 
 ## Collecte et préparation des données (Phase 2)
@@ -333,8 +370,15 @@ automatiquement sur la recherche POI Nominatim, sans bloquer l'API.
 ## API
 
 - `GET /health` : état de l'API
+- `POST /api/auth/signup` / `POST /api/auth/login` / `POST /api/auth/logout` : authentification
+- `GET /api/auth/me` / `PATCH /api/auth/me` / `POST /api/auth/change-password` : profil et sécurité
 - `POST /api/agent/ask` : demande en langage naturel (`{"query": "..."}`)
 - `GET /api/agent/llm-check` : diagnostic de connexion Gemini
+- `POST /api/planning/plan` / `POST /api/planning/budget` / `GET /api/planning/latest` : planification et budget
+- `GET /api/dashboard` : tableau de bord personnel
+- `GET /api/conversations` / `POST /api/conversations` / `GET /api/conversations/{id}` / `DELETE /api/conversations/{id}` / `POST /api/conversations/{id}/messages` : conversations
+- `GET /api/history` / `DELETE /api/history/{id}` : historique personnel
+- Documentation interactive Swagger : `http://localhost:8000/docs`
 
 ## Tests
 

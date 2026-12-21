@@ -9,12 +9,9 @@ from ai_agent.memory import (
     delete_conversation_checkpoints,
     get_checkpointer_for_bind,
 )
-from ai_agent.state import Intent
+from backend.api.agent_turn import execute_agent_turn
 from backend.api.dependencies import CurrentUser, DbSession
-from backend.database.auth_repository import add_history_entry
 from backend.database.conversation_repository import (
-    add_message,
-    conversation_history,
     create_conversation,
     delete_conversation,
     get_conversation,
@@ -22,7 +19,6 @@ from backend.database.conversation_repository import (
     list_messages,
 )
 from backend.database.models import ConversationRecord
-from backend.schemas.agent import AgentResponse
 from backend.schemas.conversation import (
     ConversationCreateRequest,
     ConversationDetailResponse,
@@ -33,10 +29,6 @@ from backend.schemas.conversation import (
 )
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
-
-_EMPTY_RESPONSE_FALLBACK = (
-    "Je n'ai pas pu générer de réponse. Veuillez reformuler votre demande."
-)
 
 
 def _conversation_not_found() -> HTTPException:
@@ -54,6 +46,7 @@ def _summary(conversation: ConversationRecord) -> ConversationSummaryResponse:
     "",
     response_model=ConversationDetailResponse,
     status_code=status.HTTP_201_CREATED,
+    summary="Créer une conversation",
 )
 def create_user_conversation(
     current_user: CurrentUser,
@@ -75,7 +68,11 @@ def create_user_conversation(
     )
 
 
-@router.get("", response_model=list[ConversationSummaryResponse])
+@router.get(
+    "",
+    response_model=list[ConversationSummaryResponse],
+    summary="Lister ses conversations",
+)
 def read_conversations(
     current_user: CurrentUser,
     db: DbSession,
@@ -85,7 +82,11 @@ def read_conversations(
     return [_summary(conversation) for conversation in conversations]
 
 
-@router.get("/{conversation_id}", response_model=ConversationDetailResponse)
+@router.get(
+    "/{conversation_id}",
+    response_model=ConversationDetailResponse,
+    summary="Consulter une conversation",
+)
 def read_conversation(
     conversation_id: int,
     current_user: CurrentUser,
@@ -110,7 +111,11 @@ def read_conversation(
     )
 
 
-@router.delete("/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{conversation_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Supprimer une conversation",
+)
 def remove_conversation(
     conversation_id: int,
     current_user: CurrentUser,
@@ -144,6 +149,7 @@ def remove_conversation(
     "/{conversation_id}/messages",
     response_model=ConversationReplyResponse,
     status_code=status.HTTP_201_CREATED,
+    summary="Envoyer un message à l'agent",
 )
 def send_conversation_message(
     conversation_id: int,
@@ -160,23 +166,13 @@ def send_conversation_message(
     if conversation is None:
         raise _conversation_not_found()
 
-    query = payload.content
-    history = conversation_history(
-        db,
-        conversation_id=conversation.id,
-        limit=20,
-    )
-    checkpointer = get_checkpointer_for_bind(db.get_bind())
-    thread_id = conversation_thread_id(current_user.id, conversation.id)
-
     try:
-        state = run_agent(
-            query,
-            history=history,
-            thread_id=thread_id,
-            checkpointer=checkpointer,
-            user_id=current_user.id,
-            conversation_id=conversation.id,
+        turn = execute_agent_turn(
+            db,
+            user=current_user,
+            conversation=conversation,
+            query=payload.content,
+            runner=run_agent,
         )
     except Exception as exc:
         logger.exception("Erreur lors de l'exécution de l'agent conversationnel")
@@ -185,74 +181,13 @@ def send_conversation_message(
             detail=f"Erreur interne de l'agent: {exc}",
         ) from exc
 
-    intent = state.get("intent", Intent.GENERAL)
-    intent_value = intent.value if isinstance(intent, Intent) else str(intent)
-    response_text = str(state.get("response") or "").strip()
-    if not response_text:
-        response_text = _EMPTY_RESPONSE_FALLBACK
-
-    entities = state.get("entities") or {}
-    if not isinstance(entities, dict):
-        entities = {}
-    places = state.get("places") or []
-    steps = state.get("steps") or []
-    confidence = float(state.get("confidence", 0.0))
-    analysis_source = str(state.get("analysis_source", "rules"))
-
-    details = {
-        "intent": intent_value,
-        "confidence": confidence,
-        "analysis_source": analysis_source,
-        "entities": entities,
-        "places": places,
-        "steps": steps,
-        "thread_id": thread_id,
-    }
-
-    user_message = add_message(
-        db,
-        conversation,
-        role="user",
-        content=query,
-    )
-    assistant_message = add_message(
-        db,
-        conversation,
-        role="assistant",
-        content=response_text,
-        details=details,
-    )
-    destination = entities.get("destination")
-    add_history_entry(
-        db,
-        user_id=current_user.id,
-        activity_type=intent_value,
-        request=query,
-        response=response_text,
-        destination=destination if isinstance(destination, str) else None,
-    )
-    db.commit()
-
-    for record in (conversation, user_message, assistant_message):
-        db.refresh(record)
-
-    agent_response = AgentResponse(
-        query=str(state.get("query") or query),
-        language=str(state.get("language") or "fr"),
-        intent=intent_value,
-        confidence=confidence,
-        analysis_source=analysis_source,
-        entities=entities,
-        places=places,
-        response=response_text,
-        steps=steps,
-    )
-
     return ConversationReplyResponse(
-        conversation=_summary(conversation),
-        user_message=ConversationMessageResponse.model_validate(user_message),
-        assistant_message=ConversationMessageResponse.model_validate(
-            assistant_message
+        conversation=_summary(turn.conversation),
+        user_message=ConversationMessageResponse.model_validate(
+            turn.user_message
         ),
-        agent=agent_response,
+        assistant_message=ConversationMessageResponse.model_validate(
+            turn.assistant_message
+        ),
+        agent=turn.agent,
     )

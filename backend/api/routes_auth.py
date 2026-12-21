@@ -15,12 +15,18 @@ from backend.database.auth_repository import (
     normalize_email,
     purge_expired_sessions,
     revoke_session,
+    update_user_password,
+    update_user_profile,
 )
 from backend.database.models import UserRecord, utc_now
 from backend.schemas.auth import (
     AuthResponse,
     LoginRequest,
     LogoutResponse,
+    PasswordChangeRequest,
+    PasswordChangeResponse,
+    ProfileUpdateRequest,
+    ProfileUpdateResponse,
     SignUpRequest,
     UserResponse,
 )
@@ -155,3 +161,76 @@ def logout(
 def me(current_user: CurrentUser) -> UserRecord:
     """Retourne le profil de l'utilisateur authentifié."""
     return current_user
+
+
+@router.patch(
+    "/me",
+    response_model=ProfileUpdateResponse,
+    summary="Mettre à jour son profil",
+)
+def update_me(
+    payload: ProfileUpdateRequest,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> ProfileUpdateResponse:
+    """Met à jour le prénom, le nom ou l'adresse e-mail de l'utilisateur."""
+    email = (
+        normalize_email(str(payload.email))
+        if payload.email is not None
+        else None
+    )
+    if email is not None and email != current_user.email:
+        existing = get_user_by_email(db, email)
+        if existing is not None and existing.id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Un compte existe déjà avec cette adresse e-mail.",
+            )
+
+    try:
+        update_user_profile(
+            db,
+            current_user,
+            first_name=payload.first_name,
+            last_name=payload.last_name,
+            email=email,
+        )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Un compte existe déjà avec cette adresse e-mail.",
+        ) from exc
+
+    db.refresh(current_user)
+    return ProfileUpdateResponse(
+        message="Profil mis à jour.",
+        user=UserResponse.model_validate(current_user),
+    )
+
+
+@router.post(
+    "/change-password",
+    response_model=PasswordChangeResponse,
+    summary="Changer son mot de passe",
+)
+def change_password(
+    payload: PasswordChangeRequest,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> PasswordChangeResponse:
+    """Vérifie l'ancien mot de passe puis enregistre le nouveau."""
+    if not verify_password(payload.current_password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Le mot de passe actuel est incorrect.",
+        )
+
+    update_user_password(
+        db,
+        current_user,
+        password_hash=hash_password(payload.new_password),
+    )
+    db.commit()
+    return PasswordChangeResponse(message="Mot de passe mis à jour.")

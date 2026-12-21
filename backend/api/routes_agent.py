@@ -6,7 +6,11 @@ from loguru import logger
 from ai_agent.graph import run_agent
 from ai_agent.llm import test_llm_connection
 from ai_agent.memory import conversation_thread_id, get_checkpointer_for_bind
-from ai_agent.state import Intent
+from backend.api.agent_turn import (
+    build_agent_response,
+    build_message_details,
+    intent_value,
+)
 from backend.api.dependencies import DbSession, OptionalCurrentUser
 from backend.database.auth_repository import add_history_entry
 from backend.database.conversation_repository import (
@@ -19,7 +23,16 @@ from backend.schemas.agent import AgentRequest, AgentResponse
 router = APIRouter(prefix="/api/agent", tags=["agent"])
 
 
-@router.post("/ask", response_model=AgentResponse)
+@router.post(
+    "/ask",
+    response_model=AgentResponse,
+    summary="Interroger l'agent touristique",
+    description=(
+        "Traite une demande en langage naturel via le graphe LangGraph. "
+        "Les utilisateurs authentifiés peuvent fournir `conversation_id` pour "
+        "conserver le contexte et enregistrer l'échange."
+    ),
+)
 def ask_agent(
     payload: AgentRequest,
     db: DbSession,
@@ -51,7 +64,11 @@ def ask_agent(
             )
         thread_id = conversation_thread_id(current_user.id, conversation.id)
         run_kwargs = {
-            "history": conversation_history(db, conversation_id=conversation.id, limit=20),
+            "history": conversation_history(
+                db,
+                conversation_id=conversation.id,
+                limit=20,
+            ),
             "thread_id": thread_id,
             "checkpointer": get_checkpointer_for_bind(db.get_bind()),
             "user_id": current_user.id,
@@ -67,18 +84,12 @@ def ask_agent(
             detail=f"Erreur interne de l'agent: {exc}",
         ) from exc
 
-    intent = state.get("intent", Intent.GENERAL)
-    if isinstance(intent, Intent):
-        intent_value = intent.value
-    else:
-        intent_value = str(intent)
-
-    response_text = state.get("response", "")
-    entities = state.get("entities", {})
-    analysis_source = str(state.get("analysis_source", "rules"))
-    destination = (
-        entities.get("destination") if isinstance(entities, dict) else None
-    )
+    intent = intent_value(state)
+    entities = state.get("entities") or {}
+    if not isinstance(entities, dict):
+        entities = {}
+    response_text = str(state.get("response") or "")
+    destination = entities.get("destination")
 
     if current_user is not None:
         try:
@@ -89,43 +100,29 @@ def ask_agent(
                     conversation,
                     role="assistant",
                     content=response_text,
-                    details={
-                        "intent": intent_value,
-                        "confidence": float(state.get("confidence", 0.0)),
-                        "analysis_source": analysis_source,
-                        "entities": entities,
-                        "places": state.get("places", []),
-                        "steps": state.get("steps", []),
-                        "thread_id": thread_id,
-                    },
+                    details=build_message_details(state, thread_id=thread_id),
                 )
             add_history_entry(
                 db,
                 user_id=current_user.id,
-                activity_type=intent_value,
+                activity_type=intent,
                 request=query,
                 response=response_text,
-                destination=destination,
+                destination=destination if isinstance(destination, str) else None,
             )
             db.commit()
         except Exception as exc:  # noqa: BLE001 - ne pas casser la réponse agent
             db.rollback()
             logger.warning("Historique non enregistré: {}", exc)
 
-    return AgentResponse(
-        query=state.get("query", query),
-        language=state.get("language", "fr"),
-        intent=intent_value,
-        confidence=float(state.get("confidence", 0.0)),
-        analysis_source=state.get("analysis_source", "rules"),
-        entities=entities,
-        places=state.get("places", []),
-        response=response_text,
-        steps=state.get("steps", []),
-    )
+    return build_agent_response(state, query=query)
 
 
-@router.get("/llm-check")
+@router.get(
+    "/llm-check",
+    summary="Diagnostic de connexion Gemini",
+    description="Vérifie la configuration et la communication avec Google Gemini.",
+)
 def llm_check() -> dict:
     """Vérifie la communication avec le modèle Gemini configuré."""
     return test_llm_connection()

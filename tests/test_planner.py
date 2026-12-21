@@ -58,6 +58,124 @@ def test_budget_breakdown_and_missing_expenses_are_explicit():
     assert report["unknown_expenses"] == ["Musée"]
 
 
+def test_budget_breakdown_categorizes_all_tool_categories():
+    report = calculate_planning_budget(
+        "Marrakech",
+        days=3,
+        budget=1000,
+        currency="MAD",
+        items=[
+            {"name": "Dar El", "category": "accommodation", "price": "400 MAD"},
+            {"name": "Chez Ali", "category": "restaurant", "price": "120 MAD"},
+            {"name": "Musée", "category": "museum", "price": "50 MAD"},
+            {"name": "Jardin", "category": "leisure", "price": "30 MAD"},
+            {"name": "Souk", "category": "shopping", "price": "100 MAD"},
+        ],
+    )
+
+    assert report["known_total"] == 700.0
+    assert report["breakdown"] == {
+        "lodging": 400.0,
+        "food": 120.0,
+        "activities": 80.0,
+        "other": 100.0,
+    }
+    assert sum(report["breakdown"].values()) == report["known_total"]
+    assert report["unknown_expenses"] == []
+
+
+def test_budget_breakdown_handles_parentheses_duplicates_and_category_priority():
+    report = calculate_planning_budget(
+        "Marrakech",
+        days=2,
+        budget=1000,
+        currency="MAD",
+        items=[
+            {
+                "name": "Musée (Marrakech)",
+                "category": "museum",
+                "price": "50 MAD",
+            },
+            {
+                "name": "Le Jardin",
+                "category": "restaurant",
+                "price": "100 MAD",
+            },
+            {
+                "name": "Le Jardin",
+                "category": "leisure",
+                "price": "20 MAD",
+            },
+            {
+                "name": "Riad Café",
+                "category": "restaurant",
+                "price": "80 MAD",
+            },
+        ],
+    )
+
+    assert report["known_total"] == 250.0
+    assert report["breakdown"] == {
+        "lodging": 0.0,
+        "food": 180.0,
+        "activities": 70.0,
+        "other": 0.0,
+    }
+
+
+def test_budget_breakdown_lists_unusable_and_free_prices_consistently():
+    report = calculate_planning_budget(
+        "Marrakech",
+        days=2,
+        budget=500,
+        currency="MAD",
+        items=[
+            {"name": "Hôtel", "category": "hotel", "price": "10-20"},
+            {
+                "name": "Musée",
+                "category": "museum",
+                "price": "20 EUR",
+                "price_currency": "EUR",
+            },
+            {"name": "Jardin", "category": "leisure", "price": "gratuit"},
+        ],
+    )
+
+    assert report["known_total"] == 0.0
+    assert report["known_items"][0]["name"] == "Jardin (leisure)"
+    assert report["unknown_expenses"] == ["Hôtel", "Musée"]
+    assert report["missing_price_items"] == [
+        "Hôtel (hotel)",
+        "Musée (museum)",
+    ]
+    assert report["breakdown"] == {
+        "lodging": 0.0,
+        "food": 0.0,
+        "activities": 0.0,
+        "other": 0.0,
+    }
+
+
+def test_budget_breakdown_handles_calculator_errors():
+    report = calculate_planning_budget(
+        "Marrakech",
+        days=0,
+        budget=500,
+        currency="MAD",
+        items=[{"name": "Riad", "category": "hotel", "price": "300 MAD"}],
+    )
+
+    assert report["status"] == "error"
+    assert report["breakdown"] == {
+        "lodging": 0.0,
+        "food": 0.0,
+        "activities": 0.0,
+        "other": 0.0,
+    }
+    assert report["unknown_expenses"] == []
+    assert report["daily_estimate"] is None
+
+
 def test_validator_rejects_unknown_expenses_and_programmatic_overrun():
     unknown = calculate_planning_budget(
         "Marrakech", days=1, budget=100, currency="MAD",

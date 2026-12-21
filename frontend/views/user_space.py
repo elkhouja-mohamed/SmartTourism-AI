@@ -10,9 +10,107 @@ _ACTIVITY_LABELS = {
     "trip_planning": "🗺️ Planification de séjour",
     "tourism_search": "📍 Recherche de lieux",
     "restaurants": "🍽️ Restaurants",
+    "accommodations": "🏨 Hébergements",
+    "activities": "🎟️ Activités",
     "budget": "💰 Budget",
     "general": "💬 Échange général",
 }
+
+
+def _render_profile_forms(
+    token: str,
+    user: dict,
+    on_session_expired: Callable[[], None],
+) -> None:
+    """Formulaires de mise à jour du profil et du mot de passe."""
+    with st.expander("Modifier mes informations personnelles", icon=":material/edit:"):
+        with st.form("profile_update_form"):
+            col_1, col_2 = st.columns(2)
+            first_name = col_1.text_input(
+                "Prénom",
+                value=str(user.get("first_name") or ""),
+                max_chars=100,
+            )
+            last_name = col_2.text_input(
+                "Nom",
+                value=str(user.get("last_name") or ""),
+                max_chars=100,
+            )
+            email = st.text_input(
+                "Adresse e-mail",
+                value=str(user.get("email") or ""),
+                max_chars=320,
+            )
+            submitted = st.form_submit_button(
+                "Enregistrer le profil",
+                type="primary",
+            )
+        if submitted:
+            if not first_name.strip() or not last_name.strip() or not email.strip():
+                st.warning("Tous les champs du profil sont obligatoires.")
+            else:
+                try:
+                    result = api_client.update_profile(
+                        token,
+                        first_name=first_name.strip(),
+                        last_name=last_name.strip(),
+                        email=email.strip(),
+                    )
+                except api_client.ApiError as exc:
+                    if exc.status_code == 401:
+                        on_session_expired()
+                        return
+                    st.error(exc.message)
+                else:
+                    st.session_state["auth_user"] = result.get("user") or user
+                    st.success(result.get("message") or "Profil mis à jour.")
+                    st.rerun()
+
+    with st.expander("Changer mon mot de passe", icon=":material/lock:"):
+        with st.form("password_change_form"):
+            current_password = st.text_input(
+                "Mot de passe actuel",
+                type="password",
+                autocomplete="current-password",
+            )
+            new_col_1, new_col_2 = st.columns(2)
+            new_password = new_col_1.text_input(
+                "Nouveau mot de passe",
+                type="password",
+                autocomplete="new-password",
+            )
+            confirm_password = new_col_2.text_input(
+                "Confirmer le nouveau mot de passe",
+                type="password",
+                autocomplete="new-password",
+            )
+            submitted = st.form_submit_button("Mettre à jour le mot de passe")
+        if submitted:
+            if len(new_password) < 8:
+                st.warning("Le nouveau mot de passe doit contenir au moins 8 caractères.")
+            elif new_password != confirm_password:
+                st.warning("Les nouveaux mots de passe ne correspondent pas.")
+            else:
+                try:
+                    result = api_client.change_password(
+                        token,
+                        current_password=current_password,
+                        new_password=new_password,
+                        confirm_new_password=confirm_password,
+                    )
+                except api_client.ApiError as exc:
+                    if exc.status_code == 401:
+                        # Un 401 peut signaler un mot de passe actuel incorrect
+                        # ou une session expirée : on distingue par le message.
+                        if exc.message and "mot de passe" in exc.message.lower():
+                            st.error(exc.message)
+                        else:
+                            on_session_expired()
+                        return
+                    st.error(exc.message)
+                else:
+                    st.success(result.get("message") or "Mot de passe mis à jour.")
+                    st.rerun()
 
 
 def render_user_space(
@@ -36,6 +134,8 @@ def render_user_space(
             "Votre espace est strictement personnel : seules vos propres "
             "recherches et planifications sont visibles ici."
         )
+
+    _render_profile_forms(token, user, on_session_expired)
 
     try:
         with st.spinner("Chargement de votre historique..."):

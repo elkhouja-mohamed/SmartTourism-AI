@@ -383,7 +383,7 @@ def test_authenticated_agent_ask_saves_history(auth_env, monkeypatch):
 
 
 def test_authenticated_agent_ask_accepts_persistent_conversation(auth_env, monkeypatch):
-    client, factory = auth_env
+    client, _factory = auth_env
     token = _signup(client).json()["access_token"]
     conversation_id = client.post(
         "/api/conversations",

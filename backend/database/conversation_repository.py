@@ -7,7 +7,7 @@ afin qu'un utilisateur ne puisse jamais accéder aux conversations d'un autre.
 import re
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.database.models import (
@@ -166,3 +166,67 @@ def conversation_history(
         for message in recent
         if message.role in ALLOWED_MESSAGE_ROLES
     ]
+
+
+def count_conversations(session: Session, *, user_id: int) -> int:
+    """Compte les conversations appartenant à l'utilisateur."""
+    return int(
+        session.scalar(
+            select(func.count())
+            .select_from(ConversationRecord)
+            .where(ConversationRecord.user_id == user_id)
+        )
+        or 0
+    )
+
+
+def count_messages(session: Session, *, user_id: int) -> int:
+    """Compte tous les messages des conversations de l'utilisateur."""
+    return int(
+        session.scalar(
+            select(func.count())
+            .select_from(ConversationMessageRecord)
+            .join(
+                ConversationRecord,
+                ConversationRecord.id == ConversationMessageRecord.conversation_id,
+            )
+            .where(ConversationRecord.user_id == user_id)
+        )
+        or 0
+    )
+
+
+def latest_plan_message(
+    session: Session,
+    *,
+    user_id: int,
+    scan_limit: int = 50,
+) -> ConversationMessageRecord | None:
+    """Retourne le message assistant le plus récent contenant un programme.
+
+    Le filtre est appliqué en Python pour rester portable entre SQLite et
+    PostgreSQL (les détails sont stockés en JSON).
+    """
+    statement = (
+        select(ConversationMessageRecord)
+        .join(
+            ConversationRecord,
+            ConversationRecord.id == ConversationMessageRecord.conversation_id,
+        )
+        .where(
+            ConversationRecord.user_id == user_id,
+            ConversationMessageRecord.role == "assistant",
+            ConversationMessageRecord.details.is_not(None),
+        )
+        .order_by(
+            ConversationMessageRecord.created_at.desc(),
+            ConversationMessageRecord.id.desc(),
+        )
+        .limit(max(1, int(scan_limit)))
+    )
+    for message in session.scalars(statement).all():
+        details = message.details or {}
+        if isinstance(details, dict) and isinstance(details.get("program"), dict):
+            return message
+    return None
+

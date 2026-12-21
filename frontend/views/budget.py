@@ -1,0 +1,162 @@
+"""Page Budget : estimation, dépenses par catégorie et budget restant."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+import streamlit as st
+
+from frontend import api_client
+from frontend.components.budget_view import render_budget_summary
+from frontend.views.trip_planning import CURRENCIES, normalize_plan
+
+
+def _load_latest_plan(
+    token: str,
+    on_session_expired: Callable[[], None],
+) -> dict[str, Any] | None:
+    plan = st.session_state.get("last_plan")
+    if isinstance(plan, dict) and plan.get("program"):
+        return plan
+    try:
+        latest = api_client.get_latest_plan(token)
+    except api_client.ApiError as exc:
+        if exc.status_code == 401:
+            on_session_expired()
+            return None
+        st.error(f"Impossible de charger le dernier itinéraire : {exc.message}")
+        return None
+    normalized = normalize_plan(latest)
+    if normalized is not None:
+        st.session_state["last_plan"] = normalized
+    return normalized
+
+
+def render_budget_page(
+    token: str,
+    user: dict[str, Any],
+    on_session_expired: Callable[[], None],
+) -> None:
+    """Affiche le budget du dernier séjour et permet une estimation rapide."""
+    st.markdown("## Budget de voyage")
+    st.caption(
+        "Consultez le coût estimé, la ventilation par catégorie et le budget "
+        "restant de votre dernier itinéraire."
+    )
+
+    plan = _load_latest_plan(token, on_session_expired)
+    if plan is not None:
+        program = plan.get("program") or {}
+        destination = program.get("destination") or "votre séjour"
+        st.markdown(f"### Séjour à {destination}")
+        render_budget_summary(
+            plan.get("budget_report"),
+            fallback_currency=str(program.get("currency") or "MAD"),
+        )
+        conversation_id = plan.get("conversation_id")
+        if conversation_id and st.button(
+            "Ouvrir l'itinéraire complet",
+            icon=":material/map:",
+            key="budget_open_planning",
+        ):
+            st.session_state["conversation_id"] = int(conversation_id)
+            st.session_state["pending_nav"] = "planning"
+            st.rerun()
+    else:
+        st.info(
+            "Aucun itinéraire enregistré pour le moment. Utilisez le formulaire "
+            "ci-dessous pour estimer un budget ou planifiez un séjour complet."
+        )
+
+    st.divider()
+    st.subheader("Estimer un budget")
+    with st.container(border=True), st.form("budget_estimate_form"):
+        columns = st.columns([1.5, 0.8, 0.9, 0.8])
+        destination = columns[0].text_input(
+            "Destination",
+            placeholder="Marrakech, Paris...",
+            key="budget_destination",
+        )
+        days = columns[1].number_input(
+            "Durée (jours)",
+            min_value=1,
+            max_value=30,
+            value=3,
+            step=1,
+            key="budget_days",
+        )
+        budget_enabled = columns[2].checkbox(
+            "Budget défini",
+            value=True,
+            key="budget_enabled",
+        )
+        currency = columns[3].selectbox(
+            "Devise",
+            options=CURRENCIES,
+            key="budget_currency",
+        )
+        budget = st.number_input(
+            "Budget disponible",
+            min_value=0.0,
+            max_value=10_000_000.0,
+            value=2000.0,
+            step=100.0,
+            key="budget_amount",
+        )
+        submitted = st.form_submit_button(
+            "Estimer le budget",
+            type="primary",
+            icon=":material/payments:",
+            width="stretch",
+        )
+
+    if submitted:
+        cleaned = destination.strip()
+        if len(cleaned) < 2:
+            st.warning("Veuillez saisir une destination valide.")
+        else:
+            with st.spinner("Calcul de l'estimation budgétaire..."):
+                try:
+                    result = api_client.estimate_budget(
+                        token,
+                        destination=cleaned,
+                        days=int(days),
+                        budget=float(budget) if budget_enabled else None,
+                        currency=currency,
+                    )
+                except api_client.ApiError as exc:
+                    if exc.status_code == 401:
+                        on_session_expired()
+                        return
+                    st.error(f"Estimation impossible : {exc.message}")
+                else:
+                    agent = result.get("agent") or {}
+                    report = result.get("budget_report") or agent.get(
+                        "budget_report"
+                    )
+                    st.session_state["last_budget_estimate"] = {
+                        "report": report,
+                        "response": agent.get("response") or "",
+                        "currency": currency,
+                    }
+                    conversation = result.get("conversation") or {}
+                    if conversation.get("id"):
+                        st.session_state["conversation_id"] = int(
+                            conversation["id"]
+                        )
+                    st.rerun()
+
+    estimate = st.session_state.get("last_budget_estimate")
+    if isinstance(estimate, dict):
+        st.markdown("### Résultat de l'estimation")
+        report = estimate.get("report")
+        if isinstance(report, dict) and report:
+            render_budget_summary(
+                report,
+                fallback_currency=str(estimate.get("currency") or "MAD"),
+            )
+        response = str(estimate.get("response") or "").strip()
+        if response:
+            with st.expander("Réponse détaillée de l'agent"):
+                st.markdown(response)

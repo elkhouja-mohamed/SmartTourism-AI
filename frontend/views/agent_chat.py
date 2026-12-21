@@ -1,12 +1,19 @@
 """Vue de conversation moderne entre l'utilisateur et l'agent IA."""
 
+import re
 from collections.abc import Callable
+from html import escape
 from typing import Any
+from urllib.parse import urlparse
 
 import streamlit as st
 
 from frontend import api_client
+from frontend.components.budget_view import render_budget_summary
 from frontend.components.copy_button import copy_button
+from frontend.components.itinerary import render_itinerary
+from frontend.components.map_view import render_map
+from frontend.components.response_formatter import render_response_html
 
 SUGGESTIONS: dict[str, str] = {
     "Que visiter à Marrakech ?": "Que visiter à Marrakech ?",
@@ -15,51 +22,306 @@ SUGGESTIONS: dict[str, str] = {
     "Budget pour 5 jours à Rome ?": "Combien coûte un séjour de 5 jours à Rome ?",
 }
 
+_SOURCES_HEADING = re.compile(r"^[ \t]*Sources[ \t]*:[ \t]*\n", re.IGNORECASE | re.MULTILINE)
+_SOURCES_LINK = re.compile(
+    r"^\s*[-*]\s*\[(?P<label>[^\]]+)\]\((?P<url>https?://[^)\s]+)\)\s*$"
+)
 
-def _render_message_details(details: dict[str, Any]) -> None:
-    """Affiche les métadonnées structurées d'une réponse de l'agent."""
+
+def _safe_url(value: Any) -> str | None:
+    """Retourne une URL http(s) valide ou None (protection contre les liens dangereux)."""
+    if not isinstance(value, str):
+        return None
+    url = value.strip()
+    if not url:
+        return None
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return None
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return None
+    return url
+
+
+def _split_inline_sources(content: str) -> tuple[str, list[dict[str, str]]]:
+    """Sépare le corps de la réponse du bloc « Sources : » ajouté par l'agent.
+
+    Le bloc n'est retiré que s'il se trouve en fin de réponse et qu'il ne
+    contient que des liens Markdown, afin de ne jamais tronquer une réponse
+    légitime de l'agent.
+    """
+    text = content or ""
+    matches = list(_SOURCES_HEADING.finditer(text))
+    if not matches:
+        return text.strip(), []
+
+    heading = matches[-1]
+    links: list[dict[str, str]] = []
+    for raw_line in text[heading.end() :].splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        match = _SOURCES_LINK.match(line)
+        if match is None:
+            return text.strip(), []
+        links.append(
+            {
+                "label": match.group("label").strip(),
+                "url": match.group("url").strip(),
+            }
+        )
+    if not links:
+        return text.strip(), []
+    return text[: heading.start()].rstrip(), links
+
+
+def _collect_sources(
+    details: dict[str, Any],
+    inline_links: list[dict[str, str]],
+) -> list[dict[str, Any]]:
+    """Fusionne les lieux structurés et les liens de source sans doublon."""
+    sources: list[dict[str, Any]] = []
+    seen_urls: set[str] = set()
+
     places = details.get("places") or []
-    if places:
-        with st.expander(
-            f"Lieux trouvés ({len(places)})",
-            icon=":material/place:",
-        ):
-            for place in places:
-                if not isinstance(place, dict):
-                    continue
-                name = place.get("name") or "Lieu sans nom"
-                category = place.get("category") or "lieu"
-                st.markdown(f"**{name}** · _{category}_")
-                info: list[str] = []
-                if place.get("address"):
-                    info.append(str(place["address"]))
-                if place.get("cuisine"):
-                    info.append(f"Cuisine : {place['cuisine']}")
-                if place.get("opening_hours"):
-                    info.append(f"Horaires : {place['opening_hours']}")
-                if info:
-                    st.caption(" — ".join(info))
-                if place.get("website"):
-                    website = str(place["website"])
-                    st.markdown(f"[Site web]({website})")
+    if isinstance(places, list):
+        for place in places:
+            if not isinstance(place, dict):
+                continue
+            source_url = _safe_url(place.get("source_url"))
+            if source_url:
+                seen_urls.add(source_url)
+            website = _safe_url(place.get("website"))
+            if website:
+                seen_urls.add(website)
+            sources.append(dict(place))
 
-    steps = details.get("steps") or []
-    intent = details.get("intent")
-    confidence = details.get("confidence")
-    if steps or intent:
-        with st.expander("Détails de l'agent", icon=":material/route:"):
-            if intent:
-                confidence_text = (
-                    f" · Confiance : {float(confidence):.0%}"
-                    if isinstance(confidence, (int, float))
-                    else ""
-                )
-                st.caption(f"Intention : {intent}{confidence_text}")
-            for step in steps:
-                st.markdown(f"- {step}")
+    for link in inline_links:
+        url = _safe_url(link.get("url"))
+        if not url or url in seen_urls:
+            continue
+        seen_urls.add(url)
+        sources.append(
+            {
+                "name": link.get("label") or "Source",
+                "url": url,
+                "external": True,
+            }
+        )
+    return sources
 
 
-def _render_message(message: dict[str, Any]) -> None:
+def _has_details(details: dict[str, Any]) -> bool:
+    """Indique si le message contient des entités ou des étapes à afficher."""
+    if not isinstance(details, dict) or not details:
+        return False
+    steps = [step for step in (details.get("steps") or []) if str(step).strip()]
+    entities = details.get("entities")
+    has_entities = isinstance(entities, dict) and bool(entities)
+    return bool(steps or has_entities)
+
+
+def _render_assistant_header() -> None:
+    """Affiche un en-tête discret pour une réponse de l'agent."""
+    st.markdown(
+        '<div class="agent-response-header">'
+        '<span class="agent-chip agent-chip-brand">Assistant IA</span>'
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def _source_card_html(index: int, source: dict[str, Any]) -> str:
+    """Construit la carte HTML d'une source (lieu ou lien externe)."""
+    if source.get("external"):
+        url = _safe_url(source.get("url"))
+        label = escape(str(source.get("name") or "Source"))
+        title = (
+            f'<a href="{escape(url, quote=True)}" target="_blank" '
+            f'rel="noopener noreferrer">{label}</a>'
+            if url
+            else label
+        )
+        return (
+            f'<div class="source-card"><span class="source-index">{index}</span>'
+            f'<div class="source-body"><div class="source-title">{title}</div>'
+            '<div class="source-meta">Lien source fourni avec la réponse</div>'
+            "</div></div>"
+        )
+
+    name = escape(str(source.get("name") or "Lieu sans nom"))
+    category = str(source.get("category") or "lieu").replace("_", " ").strip()
+    category_html = (
+        f'<span class="source-category">{escape(category)}</span>' if category else ""
+    )
+
+    meta_parts: list[str] = []
+    for key in ("city", "address"):
+        value = source.get(key)
+        if value:
+            meta_parts.append(escape(str(value)))
+    if source.get("cuisine"):
+        meta_parts.append(f"Cuisine : {escape(str(source['cuisine']))}")
+    if source.get("opening_hours"):
+        meta_parts.append(f"Horaires : {escape(str(source['opening_hours']))}")
+    if source.get("price"):
+        price = str(source["price"])
+        currency = source.get("price_currency")
+        if currency and currency not in price:
+            price = f"{price} {currency}"
+        meta_parts.append(f"Prix : {escape(price)}")
+    if source.get("availability"):
+        meta_parts.append(
+            f"Disponibilité : {escape(str(source['availability']))}"
+        )
+
+    links: list[str] = []
+    website = _safe_url(source.get("website"))
+    if website:
+        links.append(
+            f'<a href="{escape(website, quote=True)}" target="_blank" '
+            'rel="noopener noreferrer">Site web</a>'
+        )
+    source_url = _safe_url(source.get("source_url"))
+    if source_url:
+        source_name = escape(
+            str(source.get("source_name") or source.get("source") or "Voir la source")
+        )
+        links.append(
+            f'<a href="{escape(source_url, quote=True)}" target="_blank" '
+            f'rel="noopener noreferrer">{source_name}</a>'
+        )
+    latitude = source.get("latitude")
+    longitude = source.get("longitude")
+    if (
+        isinstance(latitude, (int, float))
+        and isinstance(longitude, (int, float))
+        and not isinstance(latitude, bool)
+        and not isinstance(longitude, bool)
+    ):
+        map_url = (
+            f"https://www.openstreetmap.org/?mlat={float(latitude):.5f}"
+            f"&mlon={float(longitude):.5f}#map=17/{float(latitude):.5f}/"
+            f"{float(longitude):.5f}"
+        )
+        links.append(
+            f'<a href="{escape(map_url, quote=True)}" target="_blank" '
+            'rel="noopener noreferrer">Carte</a>'
+        )
+
+    meta_html = (
+        f'<div class="source-meta">{" · ".join(meta_parts)}</div>'
+        if meta_parts
+        else ""
+    )
+    links_html = (
+        f'<div class="source-links">{"".join(links)}</div>' if links else ""
+    )
+    return (
+        f'<div class="source-card"><span class="source-index">{index}</span>'
+        f'<div class="source-body"><div class="source-title">{name}'
+        f"{category_html}</div>{meta_html}{links_html}</div></div>"
+    )
+
+
+def _render_sources_popover(sources: list[dict[str, Any]], *, key: str) -> None:
+    """Affiche les sources dans un cadre interactif masqué par défaut."""
+    with st.popover(
+        f"Sources ({len(sources)})",
+        icon=":material/library_books:",
+        key=key,
+        width="content",
+    ):
+        st.markdown(
+            '<div class="sources-panel-title">Sources consultées</div>',
+            unsafe_allow_html=True,
+        )
+        for index, source in enumerate(sources, start=1):
+            st.markdown(
+                _source_card_html(index, source),
+                unsafe_allow_html=True,
+            )
+
+
+def _render_details_popover(details: dict[str, Any], *, key: str) -> None:
+    """Affiche les entités et étapes de l'agent dans un cadre masqué par défaut."""
+    entities = details.get("entities")
+    entities = entities if isinstance(entities, dict) else {}
+    steps = [
+        str(step) for step in (details.get("steps") or []) if str(step).strip()
+    ]
+
+    with st.popover(
+        "Détails",
+        icon=":material/route:",
+        key=key,
+        width="content",
+    ):
+        entity_chips: list[str] = []
+        if entities.get("destination"):
+            entity_chips.append(f"Destination : {entities['destination']}")
+        if entities.get("duration_days"):
+            entity_chips.append(f"Durée : {entities['duration_days']} jour(s)")
+        if entities.get("budget") is not None:
+            currency = entities.get("currency") or ""
+            budget_text = f"{entities['budget']} {currency}".strip()
+            entity_chips.append(f"Budget : {budget_text}")
+        for interest in entities.get("interests") or []:
+            entity_chips.append(f"Centre d'intérêt : {interest}")
+        for constraint in entities.get("constraints") or []:
+            entity_chips.append(f"Contrainte : {constraint}")
+
+        entities_html = ""
+        if entity_chips:
+            chips = "".join(
+                f'<span class="detail-chip">{escape(str(chip))}</span>'
+                for chip in entity_chips
+            )
+            entities_html = f'<div class="detail-entities">{chips}</div>'
+
+        steps_html = ""
+        if steps:
+            items = "".join(f"<li>{escape(step)}</li>" for step in steps)
+            steps_html = (
+                '<div class="detail-subtitle">Étapes de l\'agent</div>'
+                f'<ol class="details-steps">{items}</ol>'
+            )
+
+        st.markdown(
+            f'<div class="details-panel">{entities_html}{steps_html}</div>',
+            unsafe_allow_html=True,
+        )
+
+
+def _render_structured_extras(details: dict[str, Any], *, key: str) -> None:
+    """Affiche carte, itinéraire et budget lorsqu'ils sont présents."""
+    places = details.get("places") or []
+    program = details.get("program")
+    budget_report = details.get("budget_report")
+    has_geodata = any(
+        isinstance(place, dict)
+        and place.get("latitude") is not None
+        and place.get("longitude") is not None
+        for place in places
+    )
+    if isinstance(program, dict) or has_geodata:
+        with st.expander("Carte interactive", icon=":material/map:"):
+            render_map(
+                places if isinstance(places, list) else [],
+                program if isinstance(program, dict) else None,
+                key=f"chat_map_{key}",
+                height=380,
+            )
+    if isinstance(program, dict) and program.get("items"):
+        with st.expander("Itinéraire jour par jour", icon=":material/route:"):
+            render_itinerary(program)
+    if isinstance(budget_report, dict) and budget_report:
+        with st.expander("Budget du séjour", icon=":material/payments:"):
+            render_budget_summary(budget_report)
+
+
+def _render_message(message: dict[str, Any], *, index: int = 0) -> None:
     """Affiche un message utilisateur ou assistant dans une bulle dédiée."""
     role = str(message.get("role") or "assistant")
     content = str(message.get("content") or "")
@@ -70,15 +332,37 @@ def _render_message(message: dict[str, Any]) -> None:
         return
 
     with st.chat_message("assistant", avatar=":material/travel_explore:"):
-        if content.strip():
-            st.markdown(content)
-        else:
+        raw_details = message.get("details")
+        details = raw_details if isinstance(raw_details, dict) else {}
+        body, inline_sources = _split_inline_sources(content)
+        sources = _collect_sources(details, inline_sources)
+        message_id = message.get("id")
+        message_key = str(message_id if message_id is not None else f"idx{index}")
+
+        _render_assistant_header()
+        if body.strip():
+            st.markdown(
+                f'<div class="resp-content">{render_response_html(body)}</div>',
+                unsafe_allow_html=True,
+            )
+        elif not content.strip():
             st.warning("La réponse de l'agent est vide.")
-        details = message.get("details")
-        if isinstance(details, dict) and details:
-            _render_message_details(details)
-        if content.strip():
-            copy_button(content, key=f"copy_message_{message.get('id')}")
+
+        show_actions = bool(sources or _has_details(details) or body.strip())
+        if show_actions:
+            with st.container(
+                horizontal=True,
+                vertical_alignment="center",
+                gap="small",
+                key=f"message_actions_{message_key}",
+            ):
+                if sources:
+                    _render_sources_popover(sources, key=f"sources_{message_key}")
+                if _has_details(details):
+                    _render_details_popover(details, key=f"details_{message_key}")
+                if body.strip():
+                    copy_button(body, key=f"copy_message_{message_key}")
+        _render_structured_extras(details, key=message_key)
 
 
 def _render_welcome() -> None:
@@ -240,8 +524,8 @@ def render_agent_chat(
     pending_prompt = st.session_state.pop("pending_prompt", None)
     if messages:
         with st.container(key="chat_thread"):
-            for message in messages:
-                _render_message(message)
+            for index, message in enumerate(messages):
+                _render_message(message, index=index)
     else:
         _render_welcome()
 

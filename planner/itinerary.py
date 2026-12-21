@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from math import asin, cos, radians, sin, sqrt
-from typing import Any, Iterable
+from typing import Any
 
 
 def haversine_km(first: dict[str, Any], second: dict[str, Any]) -> float:

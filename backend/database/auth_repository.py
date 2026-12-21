@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.core.config import get_settings
@@ -172,3 +172,68 @@ def get_history_entry(
             UserHistoryRecord.user_id == user_id,
         )
     )
+
+
+def count_history_entries(
+    session: Session,
+    user_id: int,
+    *,
+    activity_type: str | None = None,
+) -> int:
+    """Compte les interactions de l'utilisateur, éventuellement par type."""
+    statement = select(func.count()).select_from(UserHistoryRecord).where(
+        UserHistoryRecord.user_id == user_id
+    )
+    if activity_type:
+        statement = statement.where(
+            UserHistoryRecord.activity_type == activity_type
+        )
+    return int(session.scalar(statement) or 0)
+
+
+def count_distinct_destinations(session: Session, user_id: int) -> int:
+    """Compte les destinations distinctes explorées par l'utilisateur."""
+    statement = (
+        select(func.count(func.distinct(UserHistoryRecord.destination)))
+        .select_from(UserHistoryRecord)
+        .where(
+            UserHistoryRecord.user_id == user_id,
+            UserHistoryRecord.destination.is_not(None),
+            UserHistoryRecord.destination != "",
+        )
+    )
+    return int(session.scalar(statement) or 0)
+
+
+def update_user_profile(
+    session: Session,
+    user: UserRecord,
+    *,
+    first_name: str | None = None,
+    last_name: str | None = None,
+    email: str | None = None,
+) -> UserRecord:
+    """Met à jour les informations personnelles (sans commit)."""
+    if first_name is not None:
+        user.first_name = first_name.strip()
+    if last_name is not None:
+        user.last_name = last_name.strip()
+    if email is not None:
+        user.email = normalize_email(email)
+    session.add(user)
+    session.flush()
+    return user
+
+
+def update_user_password(
+    session: Session,
+    user: UserRecord,
+    *,
+    password_hash: str,
+) -> UserRecord:
+    """Remplace le hash du mot de passe (sans commit)."""
+    user.password_hash = password_hash
+    session.add(user)
+    session.flush()
+    return user
+
