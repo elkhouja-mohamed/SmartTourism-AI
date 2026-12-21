@@ -7,6 +7,7 @@ from langchain_core.runnables import RunnableConfig
 from ai_agent.context import format_history_context
 from ai_agent.nodes.helpers import (
     append_sources,
+    format_place_entry,
     format_places_context,
     get_llm_from_config,
     invoke_llm_text,
@@ -20,6 +21,12 @@ _BASE_INSTRUCTIONS = """Tu es un agent touristique autonome.
   lieux, d'horaires, de prix, de disponibilités ni de services.
 - Si une information est absente, dis-le clairement.
 - Compare les options lorsque c'est utile et respecte les contraintes.
+- La destination actuelle est la seule à utiliser : n'utilise jamais les
+  lieux ou la ville d'un échange précédent lorsqu'une autre destination est
+  demandée.
+- Présente chaque lieu avec son nom, une courte description touristique, sa
+  catégorie, une adresse simplifiée et ses coordonnées GPS lorsqu'elles sont
+  disponibles. N'affiche pas les longs libellés administratifs OSM.
 - Cite les liens de source fournis dans le contexte.
 - Réponds dans la langue de la demande."""
 
@@ -156,58 +163,27 @@ def _fallback_search_response(
     intent: Intent,
     destination: str,
     places: list[dict[str, Any]],
+    language: str = "fr",
 ) -> str:
     if intent == Intent.RESTAURANTS:
-        lines = [f"Voici des adresses pour manger à {destination} :"]
-        for place in places[:8]:
-            info = place.get("category", "restaurant")
-            if place.get("cuisine"):
-                info += f", cuisine {place['cuisine']}"
-            lines.append(f"• {place['name']} ({info})")
-        return "\n".join(lines)
+        intro = f"Voici des adresses pour manger à {destination} :"
+    elif intent == Intent.ACCOMMODATIONS:
+        intro = f"Voici des hébergements trouvés à {destination} :"
+    elif intent == Intent.ACTIVITIES:
+        intro = f"Voici des activités à découvrir à {destination} :"
+    else:
+        intro = f"Voici quelques lieux touristiques à découvrir à {destination} :"
+
+    lines = [intro, ""]
+    for index, place in enumerate(places[:8], start=1):
+        lines.append(format_place_entry(index, place, language))
+        lines.append("")
     if intent == Intent.ACCOMMODATIONS:
-        lines = [f"Voici des hébergements trouvés à {destination} :"]
-        for place in places[:8]:
-            info = place.get("category", "hébergement")
-            if place.get("address"):
-                info += f" — {place['address']}"
-            if place.get("price"):
-                info += f" — prix indiqué : {place['price']}"
-                if place.get("price_currency"):
-                    info += f" {place['price_currency']}"
-            if place.get("availability"):
-                info += f" — disponibilité indiquée : {place['availability']}"
-            lines.append(f"• {place['name']} ({info})")
         lines.append(
-            "\nLes prix et disponibilités ne sont affichés que lorsqu'ils sont "
+            "Les prix et disponibilités ne sont affichés que lorsqu'ils sont "
             "explicitement renseignés dans OpenStreetMap."
         )
-        return "\n".join(lines)
-    if intent == Intent.ACTIVITIES:
-        lines = [f"Voici des activités à découvrir à {destination} :"]
-        for place in places[:8]:
-            info = place.get("category", "activité")
-            if place.get("description"):
-                info += f" — {place['description']}"
-            if place.get("address"):
-                info += f" — {place['address']}"
-            if place.get("price"):
-                info += f" — tarif indiqué : {place['price']}"
-                if place.get("price_currency"):
-                    info += f" {place['price_currency']}"
-            lines.append(f"• {place['name']} ({info})")
-        return "\n".join(lines)
-
-    lines = [f"Voici quelques lieux touristiques à découvrir à {destination} :"]
-    for place in places[:8]:
-        details = place.get("category", "lieu")
-        if place.get("address"):
-            details += f" — {place['address']}"
-        lines.append(f"• {place['name']} ({details})")
-    lines.append(
-        "\nCoordonnées GPS incluses dans les données pour préparer votre itinéraire."
-    )
-    return "\n".join(lines)
+    return "\n".join(lines).rstrip()
 
 
 def _format_budget_alternatives(state: AgentState) -> list[str]:
@@ -323,7 +299,12 @@ def _fallback_response(state: AgentState) -> str:
             lines.extend(["", *alternatives])
         return "\n".join(lines)
     if places:
-        return _fallback_search_response(intent, destination, places)
+        return _fallback_search_response(
+            intent,
+            destination,
+            places,
+            str(state.get("language") or "fr"),
+        )
     errors: list[str] = []
     for result in state.get("tool_results") or []:
         errors.extend(str(error) for error in result.get("errors") or [])
@@ -380,9 +361,19 @@ def _human_prompt(state: AgentState) -> str:
 
 def _source_places(state: AgentState) -> list[dict[str, Any]]:
     places = list(state.get("places") or [])
-    program = state.get("program")
-    if isinstance(program, dict):
-        places.extend(program_items(program))
+    intent = state.get("intent", Intent.GENERAL)
+    if isinstance(intent, str):
+        try:
+            intent = Intent(intent)
+        except ValueError:
+            intent = Intent.GENERAL
+    # Les sources du programme précédent ne concernent que la planification ou
+    # une modification ciblée : les mélanger à une nouvelle recherche pourrait
+    # réintroduire une ancienne destination dans la réponse.
+    if intent == Intent.TRIP_PLANNING or isinstance(state.get("modification"), dict):
+        program = state.get("program")
+        if isinstance(program, dict):
+            places.extend(program_items(program))
     return places
 
 

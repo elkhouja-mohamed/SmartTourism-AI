@@ -50,6 +50,7 @@ class Settings(BaseSettings):
     overpass_enabled: bool = True
     overpass_timeout_seconds: float = 5.0
     overpass_radius_meters: int = 3000
+    tourism_max_radius_meters: int = 15000
 
     # Base de données (préparée pour les étapes suivantes)
     db_host: str = "localhost"

@@ -9,7 +9,12 @@ from loguru import logger
 
 from backend.core.config import get_settings
 from tools.models import Place
-from tools.normalization import build_osm_url, extract_availability, extract_price
+from tools.normalization import (
+    build_osm_url,
+    extract_availability,
+    extract_price,
+    haversine_distance_meters,
+)
 
 # Après un échec de toutes les instances, on évite de les réinterroger
 # immédiatement (circuit breaker) pour ne pas ralentir chaque requête.
@@ -27,6 +32,10 @@ CATEGORY_FILTERS: dict[str, str] = {
     "tourism": '["tourism"~"attraction|museum|monument|viewpoint|artwork|gallery|zoo|theme_park"]',
     "historic": '["historic"]',
     "leisure": '["leisure"~"park|garden|nature_reserve|beach_resort|marina"]',
+    "natural": (
+        '["natural"~"peak|spring|waterfall|cave_entrance|valley|rock|cliff|'
+        'beach|wood|heath|scrub|wetland|dune|glacier|volcano"]'
+    ),
     "restaurant": '["amenity"~"restaurant|cafe|fast_food|bar|pub"]',
     "accommodation": (
         '["tourism"~"hotel|hostel|guest_house|motel|apartment|'
@@ -137,6 +146,7 @@ def _parse_element(element: dict[str, Any]) -> Place | None:
         or tags.get("amenity")
         or tags.get("historic")
         or tags.get("leisure")
+        or tags.get("natural")
         or "place"
     )
 
@@ -168,6 +178,15 @@ def _parse_element(element: dict[str, Any]) -> Place | None:
         longitude=float(longitude),
         description=description,
         city=tags.get("addr:city"),
+        administrative_area=", ".join(
+            part
+            for part in (
+                tags.get("addr:county"),
+                tags.get("addr:state"),
+            )
+            if part
+        )
+        or None,
         address=address,
         website=tags.get("website") or tags.get("contact:website"),
         opening_hours=tags.get("opening_hours"),
@@ -202,6 +221,14 @@ def search_places(
     for element in elements:
         place = _parse_element(element)
         if place is None or place.name in seen_names:
+            continue
+        distance = haversine_distance_meters(
+            latitude,
+            longitude,
+            place.latitude,
+            place.longitude,
+        )
+        if distance > radius:
             continue
         seen_names.add(place.name)
         places.append(place)

@@ -17,15 +17,25 @@ from tools.models import Place
 from tools.normalization import (
     EXCLUDED_TOURISM_TYPES,
     clean_text,
+    filter_places_for_destination,
     normalize_places,
 )
 from tools.overpass import search_places
 
 # Catégories Overpass collectées pour les points d'intérêt touristiques
-COLLECT_CATEGORIES: tuple[str, ...] = ("tourism", "historic", "leisure")
+COLLECT_CATEGORIES: tuple[str, ...] = ("tourism", "historic", "leisure", "natural")
 
 # Mots-clés utilisés par le repli Nominatim
-_NOMINATIM_KEYWORDS = ["museum", "attraction", "monument", "park"]
+_NOMINATIM_KEYWORDS = [
+    "museum",
+    "attraction",
+    "monument",
+    "garden",
+    "park",
+    "viewpoint",
+    "kasbah",
+    "gorges",
+]
 
 
 @dataclass
@@ -118,10 +128,24 @@ def collect_city_dataset(
             keywords=_NOMINATIM_KEYWORDS,
             radius_meters=radius,
             limit=limit,
-            allowed_categories={"tourism", "historic", "leisure"},
+            allowed_categories={
+                "tourism",
+                "historic",
+                "leisure",
+                "natural",
+                "waterway",
+                "highway",
+            },
             excluded_types=EXCLUDED_TOURISM_TYPES,
         )
 
+    raw_places = filter_places_for_destination(
+        raw_places,
+        city_name,
+        latitude=point.latitude,
+        longitude=point.longitude,
+        radius_meters=radius,
+    )
     places = normalize_places(raw_places, city=city_name)
     logger.info(
         "{} lieu(x) normalisé(s) et dédupliqué(s) pour '{}'",

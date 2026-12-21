@@ -27,6 +27,7 @@ class Place(BaseModel):
     longitude: float
     description: str | None = None
     city: str | None = None
+    administrative_area: str | None = None
     address: str | None = None
     opening_hours: str | None = None
     website: str | None = None

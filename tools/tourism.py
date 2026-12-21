@@ -7,6 +7,8 @@ Les fonctions `find_*` restent la couche de collecte réutilisable ; les outils
 publics exposés à l'agent sont définis dans `tools.search_tools`.
 """
 
+from __future__ import annotations
+
 from loguru import logger
 
 from backend.core.config import get_settings
@@ -14,6 +16,8 @@ from tools.geocoding import geocode, search_pois_nominatim
 from tools.models import GeoPoint, Place
 from tools.normalization import (
     EXCLUDED_TOURISM_TYPES,
+    align_place_with_destination,
+    filter_places_for_destination,
     normalize_name_key,
     normalize_places,
 )
@@ -56,7 +60,51 @@ _ACTIVITY_TYPES = {
     "golf_course",
     "amusement_arcade",
     "escape_game",
+    "natural",
 }
+
+_TOURISM_CATEGORIES = ("tourism", "historic", "leisure", "natural")
+_ACTIVITY_CATEGORIES = ("activity", "leisure_activity", "natural")
+
+# Mots-clés Nominatim : le quota est réparti entre eux pour éviter de ne
+# retourner que des musées lorsque le premier mot-clé est très fourni.
+_TOURISM_KEYWORDS = (
+    "museum",
+    "attraction",
+    "monument",
+    "garden",
+    "park",
+    "viewpoint",
+)
+_TOURISM_EXPANDED_KEYWORDS = (
+    "attraction",
+    "viewpoint",
+    "gorges",
+    "kasbah",
+    "ruins",
+    "souk",
+    "natural",
+    "valley",
+)
+_TOURISM_ALLOWED_CATEGORIES = {
+    "tourism",
+    "historic",
+    "leisure",
+    "natural",
+    "waterway",
+    "highway",
+}
+_ACTIVITY_KEYWORDS = (
+    "museum",
+    "attraction",
+    "park",
+    "garden",
+    "viewpoint",
+    "sports centre",
+    "kasbah",
+)
+_RESTAURANT_KEYWORDS = ("restaurant", "cafe")
+_ACCOMMODATION_KEYWORDS = ("hotel", "hostel", "guest house", "riad")
 
 
 def _search_by_categories(
@@ -65,19 +113,27 @@ def _search_by_categories(
     radius_meters: int,
     limit: int,
 ) -> list[Place]:
-    """Interroge Overpass pour plusieurs familles en respectant le quota."""
+    """Interroge Overpass pour plusieurs familles en répartissant le quota."""
     places: list[Place] = []
-    for category in categories:
+    total = len(categories)
+    if total == 0 or limit <= 0:
+        return places
+    per_category = max(1, limit // total)
+    for index, category in enumerate(categories):
         remaining = limit - len(places)
         if remaining <= 0:
             break
+        if index == total - 1:
+            quota = remaining
+        else:
+            quota = min(remaining, max(per_category, 2))
         places.extend(
             search_places(
                 point.latitude,
                 point.longitude,
                 category=category,
                 radius_meters=radius_meters,
-                limit=remaining,
+                limit=quota,
             )
         )
     return places
@@ -87,9 +143,115 @@ def _finalize_places(
     places: list[Place],
     destination: str,
     limit: int,
+    *,
+    point: GeoPoint | None = None,
+    radius_meters: int | None = None,
+    base_radius_meters: int | None = None,
 ) -> list[Place]:
-    """Normalise, déduplique et borne les résultats d'une recherche."""
-    return normalize_places(places, city=destination)[:limit]
+    """Normalise, déduplique, filtre par zone et borne les résultats."""
+    normalized = normalize_places(places, city=destination)
+    if point is not None and radius_meters is not None:
+        normalized = filter_places_for_destination(
+            normalized,
+            destination,
+            latitude=point.latitude,
+            longitude=point.longitude,
+            radius_meters=radius_meters,
+            base_radius_meters=base_radius_meters,
+        )
+    normalized = [
+        align_place_with_destination(place, destination) for place in normalized
+    ]
+    return normalized[:limit]
+
+
+def _fallback_nominatim(
+    point: GeoPoint,
+    keywords: tuple[str, ...],
+    *,
+    radius: int,
+    limit: int,
+    allowed_categories: set[str] | None = None,
+    excluded_types: set[str] | None = None,
+    allowed_types: set[str] | None = None,
+) -> list[Place]:
+    """Recherche POI Nominatim en absorbant les erreurs réseau."""
+    kwargs: dict[str, object] = {
+        "radius_meters": radius,
+        "limit": limit,
+        "allowed_categories": allowed_categories,
+    }
+    if excluded_types:
+        kwargs["excluded_types"] = excluded_types
+    if allowed_types:
+        kwargs["allowed_types"] = allowed_types
+    try:
+        return search_pois_nominatim(
+            point.latitude,
+            point.longitude,
+            keywords=list(keywords),
+            **kwargs,  # type: ignore[arg-type]
+        )
+    except Exception as exc:  # noqa: BLE001 - le repli ne doit jamais planter
+        logger.warning("Recherche POI Nominatim en échec: {}", exc)
+        return []
+
+
+def _tourism_round(
+    point: GeoPoint,
+    destination: str,
+    *,
+    radius: int,
+    base_radius: int,
+    limit: int,
+    expanded: bool,
+) -> list[Place]:
+    places = _search_by_categories(
+        point,
+        _TOURISM_CATEGORIES,
+        radius_meters=radius,
+        limit=limit,
+    )
+    if not places:
+        logger.info(
+            "Overpass indisponible ou sans résultat pour '{}' (rayon {} m), "
+            "repli sur Nominatim",
+            destination,
+            radius,
+        )
+        keywords = _TOURISM_EXPANDED_KEYWORDS if expanded else _TOURISM_KEYWORDS
+        places = _fallback_nominatim(
+            point,
+            keywords,
+            radius=radius,
+            limit=limit,
+            allowed_categories=_TOURISM_ALLOWED_CATEGORIES,
+            excluded_types=_EXCLUDED_TOURISM_TYPES,
+        )
+    return _finalize_places(
+        places,
+        destination,
+        limit,
+        point=point,
+        radius_meters=radius,
+        base_radius_meters=base_radius,
+    )
+
+
+def _search_radii(base_radius: int, *, allow_expansion: bool) -> list[int]:
+    if not allow_expansion:
+        return [base_radius]
+    max_radius = max(
+        base_radius,
+        min(
+            get_settings().tourism_max_radius_meters,
+            max(base_radius * 4, 12_000),
+        ),
+    )
+    radii = [base_radius]
+    if max_radius > base_radius:
+        radii.append(max_radius)
+    return radii
 
 
 def find_tourism_places(
@@ -99,35 +261,49 @@ def find_tourism_places(
     *,
     point: GeoPoint | None = None,
 ) -> list[Place]:
-    """Recherche les principaux lieux touristiques d'une destination."""
+    """Recherche les principaux lieux touristiques d'une destination.
+
+    Si le rayon par défaut ne fournit pas assez de lieux (petites villes ou
+    sites naturels à proximité), une seconde recherche élargie est tentée. Les
+    lieux hors zone sont systématiquement rejetés et, au-delà du rayon de base,
+    leur adresse ou zone administrative doit mentionner la destination.
+    """
     point = point or geocode(destination)
     if point is None:
         return []
 
-    radius = radius_meters or get_settings().overpass_radius_meters
-    places = _search_by_categories(
-        point,
-        ("tourism", "historic"),
-        radius_meters=radius,
-        limit=limit,
-    )
-
-    if not places:
-        logger.info(
-            "Overpass indisponible ou sans résultat pour '{}', repli sur Nominatim",
+    base_radius = radius_meters or get_settings().overpass_radius_meters
+    allow_expansion = radius_meters is None
+    collected: list[Place] = []
+    finalized: list[Place] = []
+    for radius in _search_radii(base_radius, allow_expansion=allow_expansion):
+        expanded = radius > base_radius
+        if expanded:
+            logger.info(
+                "Recherche touristique élargie pour '{}' : rayon {} m",
+                destination,
+                radius,
+            )
+        round_places = _tourism_round(
+            point,
             destination,
-        )
-        places = search_pois_nominatim(
-            point.latitude,
-            point.longitude,
-            keywords=["museum", "attraction", "monument"],
-            radius_meters=radius,
+            radius=radius,
+            base_radius=base_radius,
             limit=limit,
-            allowed_categories={"tourism", "historic"},
-            excluded_types=_EXCLUDED_TOURISM_TYPES,
+            expanded=expanded,
         )
-
-    return _finalize_places(places, destination, limit)
+        collected.extend(round_places)
+        finalized = _finalize_places(
+            collected,
+            destination,
+            limit,
+            point=point,
+            radius_meters=radius,
+            base_radius_meters=base_radius,
+        )
+        if len(finalized) >= min(limit, 5) or not allow_expansion:
+            break
+    return finalized[:limit]
 
 
 def find_restaurants(
@@ -165,16 +341,22 @@ def find_restaurants(
             "Overpass indisponible ou sans résultat pour '{}', repli sur Nominatim",
             destination,
         )
-        places = search_pois_nominatim(
-            point.latitude,
-            point.longitude,
-            keywords=["restaurant", "cafe"],
-            radius_meters=radius,
+        places = _fallback_nominatim(
+            point,
+            _RESTAURANT_KEYWORDS,
+            radius=radius,
             limit=query_limit,
             allowed_categories={"amenity"},
         )
 
-    finalized = _finalize_places(places, destination, query_limit)
+    finalized = _finalize_places(
+        places,
+        destination,
+        query_limit,
+        point=point,
+        radius_meters=radius,
+        base_radius_meters=radius,
+    )
     if cuisine:
         cuisine_key = normalize_name_key(cuisine)
         if cuisine_key:
@@ -212,17 +394,23 @@ def find_accommodations(
             "Overpass indisponible ou sans résultat pour '{}', repli sur Nominatim",
             destination,
         )
-        places = search_pois_nominatim(
-            point.latitude,
-            point.longitude,
-            keywords=["hotel", "hostel", "guest house"],
-            radius_meters=radius,
+        places = _fallback_nominatim(
+            point,
+            _ACCOMMODATION_KEYWORDS,
+            radius=radius,
             limit=limit,
             allowed_categories={"tourism"},
             allowed_types=_ACCOMMODATION_TYPES,
         )
 
-    return _finalize_places(places, destination, limit)
+    return _finalize_places(
+        places,
+        destination,
+        limit,
+        point=point,
+        radius_meters=radius,
+        base_radius_meters=radius,
+    )
 
 
 def find_activities(
@@ -242,30 +430,56 @@ def find_activities(
     if point is None:
         return []
 
-    radius = radius_meters or get_settings().overpass_radius_meters
-    places = _search_by_categories(
-        point,
-        ("activity", "leisure_activity"),
-        radius_meters=radius,
-        limit=limit,
-    )
-
-    if not places:
-        logger.info(
-            "Overpass indisponible ou sans résultat pour '{}', repli sur Nominatim",
-            destination,
-        )
-        places = search_pois_nominatim(
-            point.latitude,
-            point.longitude,
-            keywords=["museum", "attraction", "park", "sports centre"],
+    base_radius = radius_meters or get_settings().overpass_radius_meters
+    allow_expansion = radius_meters is None
+    collected: list[Place] = []
+    finalized: list[Place] = []
+    for radius in _search_radii(base_radius, allow_expansion=allow_expansion):
+        expanded = radius > base_radius
+        places = _search_by_categories(
+            point,
+            _ACTIVITY_CATEGORIES,
             radius_meters=radius,
             limit=limit,
-            allowed_categories={"tourism", "leisure", "historic"},
-            allowed_types=_ACTIVITY_TYPES,
         )
+        if not places:
+            logger.info(
+                "Overpass indisponible ou sans résultat pour '{}' (rayon {} m), "
+                "repli sur Nominatim",
+                destination,
+                radius,
+            )
+            keywords = (
+                _TOURISM_EXPANDED_KEYWORDS if expanded else _ACTIVITY_KEYWORDS
+            )
+            places = _fallback_nominatim(
+                point,
+                keywords,
+                radius=radius,
+                limit=limit,
+                allowed_categories=_TOURISM_ALLOWED_CATEGORIES,
+                allowed_types=None if expanded else _ACTIVITY_TYPES,
+            )
+        round_places = _finalize_places(
+            places,
+            destination,
+            limit,
+            point=point,
+            radius_meters=radius,
+            base_radius_meters=base_radius,
+        )
+        collected.extend(round_places)
+        finalized = _finalize_places(
+            collected,
+            destination,
+            limit,
+            point=point,
+            radius_meters=radius,
+            base_radius_meters=base_radius,
+        )
+        if len(finalized) >= min(limit, 5) or not allow_expansion:
+            break
 
-    finalized = _finalize_places(places, destination, limit)
     interest_keys = [
         key for key in (normalize_name_key(item) for item in (interests or [])) if key
     ]

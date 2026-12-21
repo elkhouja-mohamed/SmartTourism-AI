@@ -4,9 +4,11 @@ Le format commun est le modèle Pydantic `Place`. Les champs absents restent à
 `None` : aucune information n'est inventée.
 """
 
+import math
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping
+from difflib import SequenceMatcher
 from typing import Any
 from urllib.parse import quote_plus
 
@@ -156,6 +158,320 @@ def coordinates_are_valid(latitude: float | None, longitude: float | None) -> bo
     return -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0
 
 
+_NON_LATIN_RE = re.compile(
+    r"[^\x00-\x7F\u00C0-\u024F\u1E00-\u1EFF\s'’\-–—.,()/&+]"
+)
+_COUNTRY_NAMES = {
+    "maroc",
+    "morocco",
+    "france",
+    "espagne",
+    "spain",
+    "algerie",
+    "algeria",
+    "tunisie",
+    "tunisia",
+    "pays bas",
+    "netherlands",
+    "allemagne",
+    "germany",
+    "italie",
+    "italy",
+    "portugal",
+    "belgique",
+    "belgium",
+    "suisse",
+    "switzerland",
+    "etats unis",
+    "usa",
+    "canada",
+}
+_ADMIN_ADDRESS_PREFIXES = (
+    "arrondissement",
+    "prefecture",
+    "pachalik",
+    "province",
+    "region",
+    "cercle",
+    "caidat",
+    "commune",
+    "departement",
+    "department",
+    "county",
+    "state",
+)
+_DESTINATION_STOPWORDS = {
+    "de",
+    "du",
+    "des",
+    "la",
+    "le",
+    "les",
+    "ville",
+    "city",
+    "commune",
+    "municipalite",
+    "municipality",
+    "el",
+    "al",
+    "ait",
+    "ben",
+}
+
+
+def strip_non_latin(value: str | None) -> str:
+    """Retire les écritures non latines (arabe, tifinagh...) d'un libellé.
+
+    Les noms OSM contiennent souvent le nom latin suivi de ses traductions.
+    Pour l'affichage voyageur, on conserve la partie latine ; si le libellé
+    n'est composé que d'une autre écriture, il est retourné inchangé.
+    """
+    cleaned = clean_text(value)
+    if not cleaned:
+        return ""
+    stripped = _NON_LATIN_RE.sub(" ", cleaned)
+    stripped = re.sub(r"\s+", " ", stripped).strip(" ,-–—")
+    return stripped or cleaned
+
+
+def simplify_address(
+    address: str | None,
+    *,
+    city: str | None = None,
+    place_name: str | None = None,
+    address_details: Mapping[str, Any] | None = None,
+) -> str | None:
+    """Produit une adresse courte et lisible à partir d'une adresse OSM.
+
+    Les longs ``display_name`` Nominatim contiennent la hiérarchie
+    administrative complète et plusieurs écritures. On ne conserve que la rue
+    ou le quartier utile, suivi de la ville. Les adresses déjà courtes sont
+    laissées intactes.
+    """
+    if address_details:
+        parts: list[str] = []
+        road = (
+            address_details.get("road")
+            or address_details.get("pedestrian")
+            or address_details.get("footway")
+            or address_details.get("path")
+            or address_details.get("square")
+        )
+        if road:
+            house_number = clean_text(address_details.get("house_number"))
+            road_text = strip_non_latin(str(road))
+            parts.append(
+                f"{house_number} {road_text}".strip() if house_number else road_text
+            )
+        explicit_city = strip_non_latin(str(city)) if city else ""
+        detail_city_raw = (
+            address_details.get("city")
+            or address_details.get("town")
+            or address_details.get("village")
+            or address_details.get("municipality")
+        )
+        detail_city = (
+            strip_non_latin(str(detail_city_raw)) if detail_city_raw else ""
+        )
+        city_display = explicit_city or detail_city
+        locality_candidates = [
+            address_details.get(key)
+            for key in (
+                "neighbourhood",
+                "suburb",
+                "quarter",
+                "residential",
+                "city_district",
+                "village",
+                "hamlet",
+            )
+        ]
+        if detail_city and detail_city != city_display:
+            locality_candidates.append(detail_city_raw)
+        for candidate in locality_candidates:
+            candidate_text = strip_non_latin(str(candidate)) if candidate else ""
+            if candidate_text and candidate_text not in parts:
+                parts.append(candidate_text)
+        if city_display and city_display not in parts:
+            parts.append(city_display)
+        if parts:
+            return ", ".join(dict.fromkeys(parts))
+
+    cleaned = clean_text(address)
+    if not cleaned:
+        return None
+    raw_parts = [part.strip() for part in cleaned.split(",") if part.strip()]
+    if len(raw_parts) <= 2:
+        return ", ".join(raw_parts)
+
+    place_key = normalize_name_key(place_name)
+    city_key = normalize_name_key(city)
+    city_part: str | None = None
+    locality_parts: list[str] = []
+    for raw_part in raw_parts:
+        part = strip_non_latin(raw_part) or raw_part
+        key = normalize_name_key(part)
+        if not key or key in _COUNTRY_NAMES:
+            continue
+        if place_key and key == place_key:
+            continue
+        if re.fullmatch(r"\d{4,6}", key):
+            continue
+        if any(
+            key == prefix or key.startswith(f"{prefix} ")
+            for prefix in _ADMIN_ADDRESS_PREFIXES
+        ):
+            continue
+        if city_key and (key == city_key or city_key in key):
+            city_part = city_part or part
+            continue
+        if part not in locality_parts:
+            locality_parts.append(part)
+
+    if city_part:
+        if locality_parts:
+            return f"{locality_parts[0]}, {city_part}"
+        return city_part
+    if locality_parts:
+        return ", ".join(locality_parts[:2])
+    return None
+
+
+def haversine_distance_meters(
+    latitude_a: float,
+    longitude_a: float,
+    latitude_b: float,
+    longitude_b: float,
+) -> float:
+    """Distance orthodromique en mètres entre deux points GPS."""
+    radius = 6_371_000.0
+    lat_a = math.radians(float(latitude_a))
+    lat_b = math.radians(float(latitude_b))
+    delta_lat = lat_b - lat_a
+    delta_lon = math.radians(float(longitude_b) - float(longitude_a))
+    haversine = (
+        math.sin(delta_lat / 2) ** 2
+        + math.cos(lat_a) * math.cos(lat_b) * math.sin(delta_lon / 2) ** 2
+    )
+    return 2 * radius * math.asin(min(1.0, math.sqrt(haversine)))
+
+
+def _consonant_skeleton(token: str) -> str:
+    return re.sub(r"[aeiouy]+", "", token)
+
+
+def _token_matches_destination(token: str, haystack: str, haystack_tokens: set[str]) -> bool:
+    if token in haystack_tokens or token in haystack:
+        return True
+    if len(token) < 5:
+        return False
+    skeleton = _consonant_skeleton(token)
+    for candidate in haystack_tokens:
+        if len(candidate) < 4:
+            continue
+        if skeleton and skeleton == _consonant_skeleton(candidate):
+            return True
+        if SequenceMatcher(None, token, candidate).ratio() >= 0.78:
+            return True
+    return False
+
+
+def destination_matches_text(destination: str | None, text: str | None) -> bool:
+    """Vérifie qu'un texte (adresse, ville) correspond à la destination demandée.
+
+    La comparaison ignore la casse, les accents, la ponctuation et tolère les
+    variantes de translittération courantes (Boumalne / Boulmane par exemple).
+    """
+    destination_key = normalize_name_key(destination)
+    if not destination_key:
+        return True
+    text_key = normalize_name_key(text)
+    if not text_key:
+        return False
+    tokens = [
+        token
+        for token in destination_key.split()
+        if token not in _DESTINATION_STOPWORDS
+    ]
+    if not tokens:
+        tokens = destination_key.split()
+    haystack_tokens = set(text_key.split())
+    return all(
+        _token_matches_destination(token, text_key, haystack_tokens)
+        for token in tokens
+    )
+
+
+def filter_places_for_destination(
+    places: Iterable[Place],
+    destination: str | None,
+    *,
+    latitude: float,
+    longitude: float,
+    radius_meters: float,
+    base_radius_meters: float | None = None,
+) -> list[Place]:
+    """Ne conserve que les lieux réellement situés dans la zone demandée.
+
+    - rejette tout lieu au-delà du rayon ;
+    - au-delà du rayon de base (recherche élargie), exige que l'adresse ou la
+      ville mentionne la destination pour éviter toute contamination par une
+      ville voisine.
+    """
+    kept: list[Place] = []
+    reference_radius = base_radius_meters or radius_meters
+    for place in places:
+        if not coordinates_are_valid(place.latitude, place.longitude):
+            continue
+        distance = haversine_distance_meters(
+            latitude,
+            longitude,
+            place.latitude,
+            place.longitude,
+        )
+        if distance > radius_meters:
+            continue
+        if distance > reference_radius:
+            haystack = " ".join(
+                part
+                for part in (
+                    place.city,
+                    place.administrative_area,
+                    place.address,
+                    place.name,
+                )
+                if part
+            )
+            if not destination_matches_text(destination, haystack):
+                continue
+        kept.append(place)
+    return kept
+
+
+def align_place_with_destination(place: Place, destination: str | None) -> Place:
+    """Rend le lieu lisible et cohérent avec la destination demandée.
+
+    Les quartiers ou villages (Mechouar Kasbah, Ait Ouglif...) restent visibles
+    dans l'adresse simplifiée, tandis que le champ ville porte la destination
+    recherchée pour que l'affichage et les contrôles de cohérence concordent.
+    """
+    destination_text = strip_non_latin(str(destination)) if destination else ""
+    if not destination_text:
+        return place
+    updates: dict[str, Any] = {}
+    existing_city = clean_text(place.city)
+    if existing_city and normalize_name_key(existing_city) != normalize_name_key(
+        destination_text
+    ):
+        updates["city"] = destination_text
+    elif not existing_city:
+        updates["city"] = destination_text
+    address = clean_text(place.address)
+    if address and not destination_matches_text(destination_text, address):
+        updates["address"] = f"{address}, {destination_text}"
+    return place.model_copy(update=updates) if updates else place
+
+
 def normalize_place(place: Place, city: str | None = None) -> Place | None:
     """Retourne une copie normalisée du lieu ou None s'il est inexploitable."""
     name = clean_text(place.name)
@@ -171,13 +487,22 @@ def normalize_place(place: Place, city: str | None = None) -> Place | None:
     if osm_type is not None:
         osm_type = osm_type.lower()
 
+    city_value = _optional(place.city) or clean_text(city)
+    if city_value:
+        city_value = strip_non_latin(city_value) or city_value
+
     return place.model_copy(
         update={
             "name": name,
             "description": _optional(place.description),
-            "city": _optional(place.city) or clean_text(city),
+            "city": city_value,
+            "administrative_area": _optional(place.administrative_area),
             "category": _optional(place.category) or "place",
-            "address": _optional(place.address),
+            "address": simplify_address(
+                place.address,
+                city=city_value,
+                place_name=name,
+            ),
             "opening_hours": _optional(place.opening_hours),
             "website": _optional(place.website),
             "cuisine": _optional(place.cuisine),
@@ -211,6 +536,7 @@ def _merge_missing(primary: Place, duplicate: Place) -> Place:
         "source_url",
         "retrieved_at",
         "city",
+        "administrative_area",
         "osm_type",
         "osm_id",
     )

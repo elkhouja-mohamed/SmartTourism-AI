@@ -108,7 +108,7 @@ def render_dashboard(
         width="stretch",
         key="dashboard_view_budget",
     ):
-        _go_to("budget")
+        _go_to("planning")
     if action_4.button(
         "Mon espace",
         icon=":material/person:",

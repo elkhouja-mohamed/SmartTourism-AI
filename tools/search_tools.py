@@ -149,7 +149,8 @@ def _run_search(
             [],
             status="error",
             errors=[
-                f"Destination introuvable via Nominatim : {cleaned_destination}."
+                "Destination introuvable ou service de géocodage "
+                f"temporairement indisponible via Nominatim : {cleaned_destination}."
             ],
         )
 

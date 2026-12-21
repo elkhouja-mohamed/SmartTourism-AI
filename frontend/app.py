@@ -12,7 +12,6 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from frontend import api_client
 from frontend.views.agent_chat import render_agent_chat
-from frontend.views.budget import render_budget_page
 from frontend.views.conversation_sidebar import render_conversation_sidebar
 from frontend.views.dashboard import render_dashboard
 from frontend.views.login import render_login
@@ -1001,9 +1000,18 @@ if not token or not user:
 
 # Applique une navigation différée avant l'instanciation du widget radio :
 # modifier `st.session_state["nav"]` après sa création lève une exception.
+_NAV_OPTIONS = ("dashboard", "agent", "planning", "espace")
 pending_nav = st.session_state.pop("pending_nav", None)
-if pending_nav in {"dashboard", "agent", "planning", "budget", "espace"}:
+if pending_nav == "budget":
+    # L'onglet Budget a été retiré : le budget est intégré à la Planification.
+    pending_nav = "planning"
+if pending_nav in _NAV_OPTIONS:
     st.session_state["nav"] = pending_nav
+elif st.session_state.get("nav") not in _NAV_OPTIONS:
+    # Compatibilité avec les sessions existantes positionnées sur « budget ».
+    st.session_state["nav"] = (
+        "planning" if st.session_state.get("nav") == "budget" else "agent"
+    )
 
 with st.sidebar:
     st.markdown("## 🌍 Smart Tourism AI")
@@ -1013,12 +1021,11 @@ with st.sidebar:
 
     nav = st.radio(
         "Navigation",
-        options=["dashboard", "agent", "planning", "budget", "espace"],
+        options=list(_NAV_OPTIONS),
         format_func=lambda value: {
             "dashboard": "Tableau de bord",
             "agent": "Assistant",
             "planning": "Planification",
-            "budget": "Budget",
             "espace": "Mon espace",
         }.get(value, value),
         key="nav",
@@ -1041,7 +1048,5 @@ elif nav == "dashboard":
     render_dashboard(token, user, _expire_session)
 elif nav == "planning":
     render_trip_planning(token, user, _expire_session)
-elif nav == "budget":
-    render_budget_page(token, user, _expire_session)
 else:
     render_agent_chat(token, _expire_session)

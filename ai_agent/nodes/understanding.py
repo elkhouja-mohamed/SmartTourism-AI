@@ -13,6 +13,7 @@ from ai_agent.intent import (
 )
 from ai_agent.nodes.helpers import get_llm_from_config
 from ai_agent.state import AgentState, Intent
+from tools.normalization import normalize_name_key
 
 _INTENTS_REQUIRING_DESTINATION = {
     Intent.TOURISM_SEARCH,
@@ -70,8 +71,23 @@ def _merge_with_conversation_context(
         budget = program_budget
     currency = current.currency or previous.currency or program_currency
 
+    context_destination = previous.destination or program_destination
+    destination_changed = bool(
+        current.destination
+        and context_destination
+        and normalize_name_key(current.destination)
+        != normalize_name_key(context_destination)
+    )
+    interests = list(
+        dict.fromkeys(
+            current.interests
+            if destination_changed
+            else [*current.interests, *previous.interests]
+        )
+    )
+
     return QueryEntities(
-        destination=current.destination or previous.destination or program_destination,
+        destination=current.destination or context_destination,
         duration_days=(
             current.duration_days
             or previous.duration_days
@@ -79,9 +95,7 @@ def _merge_with_conversation_context(
         ),
         budget=budget,
         currency=currency,
-        interests=list(
-            dict.fromkeys([*current.interests, *previous.interests])
-        ),
+        interests=interests,
         constraints=list(
             dict.fromkeys([*current.constraints, *previous.constraints])
         ),

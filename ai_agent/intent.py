@@ -200,6 +200,26 @@ _STOP_DESTINATIONS = {
     "quel", "quelle", "quels", "quelles", "comment", "combien", "pourquoi",
 }
 
+_DESTINATION_STOPWORDS = _STOP_DESTINATIONS | {
+    "avec", "pour", "par", "sur", "sous", "sans", "dans", "chez", "vers",
+    "entre", "depuis", "pendant", "durant", "jusqu", "et", "ou", "mais",
+    "puis", "donc", "car", "si", "ne", "pas", "plus", "moins", "tres",
+    "très", "bien", "cher", "sympa", "proche", "loin", "centre", "ville",
+    "demain", "aujourd", "hui", "week", "weekend", "jour", "jours", "nuit",
+    "nuits", "semaine", "mois", "budget", "euro", "euros", "dirham",
+    "dirhams", "dh", "mad", "usd", "dollar", "dollars", "restaurant",
+    "restaurants", "resto", "hotel", "hotels", "hôtel", "hôtels", "riad",
+    "riads", "activite", "activites", "activité", "activités", "musee",
+    "musée", "musées", "monument", "monuments", "lieu", "lieux", "chose",
+    "choses", "faire", "visiter", "voir", "manger", "dormir", "boire",
+    "sortir", "decouvrir", "découvrir", "explorer", "voyager", "partir",
+    "aller", "reserver", "réserver", "trouver", "cherche", "chercher",
+    "veux", "voudrais", "aimerais", "peux", "peut", "faut", "est", "sont",
+    "quoi", "que", "qui", "dont", "avec", "sans", "enfant", "enfants",
+    "famille", "culture", "culturel", "culturelle", "nature", "plage",
+    "gastronomie", "shopping", "aventure", "petit", "budget",
+}
+
 
 def _strip_accents(text: str) -> str:
     normalized = unicodedata.normalize("NFKD", text)
@@ -210,21 +230,103 @@ def _normalize(text: str) -> str:
     return re.sub(r"\s+", " ", _strip_accents(text).lower()).strip()
 
 
-def extract_entities_from_rules(query: str) -> QueryEntities:
-    """Extraction d'entités par expressions régulières et mots-clés."""
-    normalized = _normalize(query)
-    entities = QueryEntities()
+def _clean_destination_value(value: str) -> str | None:
+    """Nettoie la destination extraite et met une casse lisible si besoin."""
+    cleaned = re.sub(r"\s+", " ", value or "").strip(" \t\r\n,;:?!.-–—'\"")
+    if not cleaned:
+        return None
+    if cleaned.islower():
+        cleaned = cleaned.title()
+    return cleaned
 
-    # Destination : groupe nominal capitalisé introduit par une préposition.
+
+def _destination_from_candidate(candidate: str) -> str | None:
+    """Extrait un nom de destination d'un groupe de mots après préposition."""
+    clause = re.split(r"[?!.,;:()\[\]{}]", candidate, maxsplit=1)[0]
+    tokens: list[str] = []
+    for raw_token in clause.split():
+        token = raw_token.strip(" \t\r\n,;:?!.-–—'\"")
+        if not token:
+            continue
+        normalized = _strip_accents(token).lower()
+        if normalized in _DESTINATION_STOPWORDS:
+            break
+        if not re.fullmatch(r"[\wÀ-ÿ'’-]+", token):
+            break
+        if any(char.isdigit() for char in token):
+            break
+        tokens.append(token)
+        if len(tokens) >= 5:
+            break
+    if not tokens:
+        return None
+    joined = " ".join(tokens)
+    if _normalize(joined) in _DESTINATION_STOPWORDS:
+        return None
+    return _clean_destination_value(joined)
+
+
+def extract_destination_from_query(query: str) -> str | None:
+    """Extrait la destination explicitement mentionnée dans la demande.
+
+    Gère les noms capitalisés ou en minuscules, les accents et les noms
+    composés (« Boumalne Dadès », « Aït Ben Haddou »). Les mots-outils
+    terminent le groupe nominal pour ne pas avaler la fin de la phrase.
+    """
+    if not query:
+        return None
+
+    # 1. Noms propres capitalisés après une préposition de lieu.
     dest_match = re.search(
         r"\b(?:destination|depuis|dans|vers|aux|pour|au|en|à|a)\s+"
         r"([A-ZÀ-Ý][\wÀ-ÿ'’-]+(?:\s+[A-ZÀ-Ý][\wÀ-ÿ'’-]+)*)",
         query,
     )
     if dest_match:
-        destination = dest_match.group(1).strip()
-        if _normalize(destination) not in _STOP_DESTINATIONS:
-            entities.destination = destination
+        candidate = _clean_destination_value(dest_match.group(1))
+        if candidate and _normalize(candidate) not in _STOP_DESTINATIONS:
+            return candidate
+
+    # 2. Noms en minuscules ou partiellement capitalisés après préposition.
+    lower_match = re.search(
+        r"\b(?:destination|depuis|dans|vers|aux|pour|au|en|à|a)\s+(.+)",
+        query,
+        flags=re.IGNORECASE,
+    )
+    if lower_match:
+        candidate = _destination_from_candidate(lower_match.group(1))
+        if candidate:
+            return candidate
+
+    # 3. Formulations sans préposition : « visiter Marrakech ».
+    verb_match = re.search(
+        r"\b(?:visiter|découvrir|decouvrir|explorer|voir)\s+([^?!.,;:]+)",
+        query,
+        flags=re.IGNORECASE,
+    )
+    if verb_match:
+        candidate = _destination_from_candidate(verb_match.group(1))
+        if candidate:
+            return candidate
+
+    # 4. Destination en tête de phrase : « Marrakech : que visiter ? ».
+    lead_match = re.match(r"^\s*([A-ZÀ-Ý][\wÀ-ÿ'’-]+(?:\s+[A-ZÀ-Ý][\wÀ-ÿ'’-]+)*)\s*[,:;?!-]", query)
+    if lead_match:
+        candidate = _clean_destination_value(lead_match.group(1))
+        if candidate and _normalize(candidate) not in _STOP_DESTINATIONS:
+            return candidate
+
+    return None
+
+
+def extract_entities_from_rules(query: str) -> QueryEntities:
+    """Extraction d'entités par expressions régulières et mots-clés."""
+    normalized = _normalize(query)
+    entities = QueryEntities()
+
+    destination = extract_destination_from_query(query)
+    if destination:
+        entities.destination = destination
 
     # Durée en jours
     duration_match = re.search(r"(\d+)\s*(?:jours?|nuits?|days?|nights?)", normalized)
@@ -325,9 +427,14 @@ Réponds uniquement avec le schéma structuré demandé, en français pour `reas
 
 
 def _merge_entities(primary: QueryEntities, fallback: QueryEntities) -> QueryEntities:
-    """Complète les entités du LLM avec celles des règles."""
+    """Complète les entités du LLM avec celles des règles.
+
+    La destination extraite par les règles depuis la demande actuelle prime
+    sur celle du LLM : cela évite qu'un historique conversationnel fasse
+    réutiliser une ancienne ville lorsque l'utilisateur en mentionne une autre.
+    """
     return QueryEntities(
-        destination=primary.destination or fallback.destination,
+        destination=fallback.destination or primary.destination,
         duration_days=primary.duration_days or fallback.duration_days,
         budget=primary.budget if primary.budget is not None else fallback.budget,
         currency=primary.currency or fallback.currency,

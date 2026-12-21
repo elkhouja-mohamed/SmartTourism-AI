@@ -7,6 +7,7 @@ from langchain_core.runnables import RunnableConfig
 from ai_agent.context import format_history_context
 from ai_agent.nodes.helpers import (
     append_sources,
+    format_place_entry,
     format_places_context,
     get_llm_from_config,
     invoke_llm_text,
@@ -18,23 +19,25 @@ _SYSTEM_PROMPT = """Tu es un agent touristique. À partir des lieux fournis
 (issus d'OpenStreetMap), rédige une réponse concise et utile pour le voyageur.
 - Utilise uniquement les lieux listés, sans en inventer.
 - Présente 5 à 8 lieux maximum avec une courte phrase de description.
+- Pour chaque lieu, indique le nom, la catégorie, une adresse simplifiée et
+  les coordonnées GPS lorsqu'elles sont disponibles.
+- N'affiche pas les longs libellés administratifs OSM.
 - Compare brièvement les options (catégorie, localisation) pour aider au choix.
 - N'invente jamais les horaires, prix ou disponibilités absents du contexte.
 - Cite les liens de source fournis dans le contexte.
 - Réponds dans la langue de la demande."""
 
 
-def _fallback_response(destination: str, places: list[dict[str, Any]]) -> str:
-    lines = [f"Voici quelques lieux touristiques à découvrir à {destination} :"]
-    for place in places[:8]:
-        details = place.get("category", "lieu")
-        if place.get("address"):
-            details += f" — {place['address']}"
-        lines.append(f"• {place['name']} ({details})")
-    lines.append(
-        "\nCoordonnées GPS incluses dans les données pour préparer votre itinéraire."
-    )
-    return "\n".join(lines)
+def _fallback_response(
+    destination: str,
+    places: list[dict[str, Any]],
+    language: str = "fr",
+) -> str:
+    lines = [f"Voici quelques lieux touristiques à découvrir à {destination} :", ""]
+    for index, place in enumerate(places[:8], start=1):
+        lines.append(format_place_entry(index, place, language))
+        lines.append("")
+    return "\n".join(lines).rstrip()
 
 
 def tourism_search_node(
@@ -77,7 +80,11 @@ def tourism_search_node(
         llm,
         _SYSTEM_PROMPT,
         human_prompt,
-        fallback=_fallback_response(destination, places),
+        fallback=_fallback_response(
+            destination,
+            places,
+            str(state.get("language") or "fr"),
+        ),
     )
     response = append_sources(response, places)
     steps.append("Réponse touristique formulée")

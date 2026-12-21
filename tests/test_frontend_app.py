@@ -707,88 +707,59 @@ def test_planning_page_submits_form_and_renders_itinerary_and_budget():
         )
 
 
-def test_budget_page_displays_report_and_estimates_budget():
-    estimate_response = {
-        "conversation": {
-            "id": 12,
-            "title": "Budget 2 j à Marrakech",
-            "created_at": "2026-12-21T10:00:00",
-            "updated_at": "2026-12-21T10:00:00",
-        },
-        "agent": {
-            "query": "Combien coûte un séjour de 2 jours à Marrakech ?",
-            "language": "fr",
-            "intent": "budget",
-            "confidence": 0.9,
-            "analysis_source": "rules",
-            "entities": {"destination": "Marrakech", "duration_days": 2},
-            "places": [],
-            "response": "Estimation indicative : 600 MAD.",
-            "steps": ["Calcul du budget"],
-            "budget_report": SAMPLE_BUDGET_REPORT,
-        },
-        "budget_report": SAMPLE_BUDGET_REPORT,
-        "budget_validation": None,
-        "budget_alternatives": None,
-        "places": [],
-    }
-
+def test_budget_nav_tab_removed_and_legacy_budget_nav_redirects_to_planning():
     with (
         patch("frontend.api_client.me", return_value=USER),
         patch(
             "frontend.api_client.get_latest_plan",
-            return_value={
-                "found": True,
-                "conversation_id": 9,
-                "program": SAMPLE_PROGRAM,
-                "budget_report": SAMPLE_BUDGET_REPORT,
-                "budget_validation": {"valid": True, "warnings": [], "errors": []},
-                "places": [SAMPLE_PLACE],
-                "entities": {"destination": "Marrakech"},
-                "created_at": "2026-12-21T10:00:00",
-            },
+            return_value={"found": False},
         ),
-        patch(
-            "frontend.api_client.estimate_budget",
-            return_value=estimate_response,
-        ) as estimate_mock,
-        patch("frontend.components.map_view.st_folium"),
     ):
         at = _run_app_with_nav("budget")
         assert not at.exception
-
-        metrics = {metric.label: metric.value for metric in at.metric}
-        assert metrics["Coût des prix explicites"] == "450 MAD"
-        assert metrics["Estimation indicative"] == "600 MAD"
-        assert metrics["Budget défini"] == "1 500 MAD"
-        assert metrics["Budget restant"] == "1 050 MAD"
+        nav_radio = at.radio(key="nav")
+        assert "Budget" not in nav_radio.options
+        assert nav_radio.options == [
+            "Tableau de bord",
+            "Assistant",
+            "Planification",
+            "Mon espace",
+        ]
+        assert at.session_state["nav"] == "planning"
         assert any(
-            "Séjour à Marrakech" in item.value for item in at.markdown
+            "Planification de voyage" in item.value for item in at.markdown
         )
-        assert at.session_state["last_plan"]["conversation_id"] == 9
 
-        destination = next(
-            field for field in at.text_input if field.label == "Destination"
-        )
-        destination.set_value("Marrakech")
-        submit = next(
-            button for button in at.button if button.label == "Estimer le budget"
-        )
-        submit.click().run(timeout=20)
+
+def test_dashboard_budget_action_navigates_to_planning():
+    dashboard = {
+        "user": USER,
+        "stats": {
+            "conversations": 0,
+            "messages": 0,
+            "history_entries": 0,
+            "trip_plans": 0,
+            "destinations": 0,
+        },
+        "recent_history": [],
+        "recent_conversations": [],
+        "latest_plan": None,
+    }
+    with (
+        patch("frontend.api_client.me", return_value=USER),
+        patch("frontend.api_client.get_dashboard", return_value=dashboard),
+        patch(
+            "frontend.api_client.get_latest_plan",
+            return_value={"found": False},
+        ),
+    ):
+        at = _run_app_with_nav("dashboard")
         assert not at.exception
-
-        estimate_mock.assert_called_once()
-        call_kwargs = estimate_mock.call_args.kwargs
-        assert call_kwargs["destination"] == "Marrakech"
-        assert call_kwargs["days"] == 3
-        assert call_kwargs["budget"] == 2000.0
-        assert call_kwargs["currency"] == "MAD"
-        estimate = at.session_state["last_budget_estimate"]
-        assert estimate["report"]["known_total"] == 450.0
-        assert at.session_state["conversation_id"] == 12
+        at.button(key="dashboard_view_budget").click().run(timeout=20)
+        assert not at.exception
+        assert at.session_state["nav"] == "planning"
         assert any(
-            "Estimation indicative : 600 MAD." in item.value
-            for item in at.markdown
+            "Planification de voyage" in item.value for item in at.markdown
         )
 
 
@@ -829,7 +800,7 @@ def test_budget_page_displays_category_breakdown_amounts_and_percentages():
         ),
         patch("frontend.components.map_view.st_folium"),
     ):
-        at = _run_app_with_nav("budget")
+        at = _run_app_with_nav("planning")
         assert not at.exception
         markdown_values = [item.value for item in at.markdown]
         assert any("Dépenses par catégorie" in value for value in markdown_values)
@@ -1076,12 +1047,13 @@ def test_budget_open_itinerary_navigates_to_planning():
         ),
         patch("frontend.components.map_view.st_folium"),
     ):
+        # Une session héritée sur l'ancien onglet Budget est redirigée vers Planification.
         at = _run_app_with_nav("budget")
         assert not at.exception
-        at.button(key="budget_open_planning").click().run(timeout=20)
-        assert not at.exception
         assert at.session_state["nav"] == "planning"
-        assert at.session_state["conversation_id"] == 9
         assert any(
             "Votre itinéraire à Marrakech" in item.value for item in at.markdown
+        )
+        assert any(
+            button.key == "planning_continue_chat" for button in at.button
         )

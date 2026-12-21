@@ -1,5 +1,6 @@
 """Utilitaires partagés par les nœuds LangGraph."""
 
+import re
 from typing import Any
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -7,6 +8,11 @@ from loguru import logger
 
 from ai_agent.context import sanitize_history
 from ai_agent.llm import get_llm, llm_is_configured
+from tools.normalization import (
+    normalize_name_key,
+    simplify_address,
+    strip_non_latin,
+)
 
 
 def get_llm_from_config(config: dict[str, Any] | None) -> BaseChatModel | None:
@@ -56,13 +62,200 @@ def invoke_llm_text(
         return fallback
 
 
+_CATEGORY_LABELS: dict[str, tuple[str, str]] = {
+    "museum": ("musée", "museum"),
+    "attraction": ("attraction", "attraction"),
+    "monument": ("monument", "monument"),
+    "memorial": ("mémorial", "memorial"),
+    "historic": ("site historique", "historic site"),
+    "castle": ("forteresse", "castle"),
+    "fort": ("forteresse", "fort"),
+    "archaeological_site": ("site archéologique", "archaeological site"),
+    "ruins": ("ruines", "ruins"),
+    "viewpoint": ("point de vue", "viewpoint"),
+    "garden": ("jardin", "garden"),
+    "park": ("parc", "park"),
+    "nature_reserve": ("réserve naturelle", "nature reserve"),
+    "natural": ("site naturel", "natural site"),
+    "secondary": ("site naturel", "natural site"),
+    "tertiary": ("site naturel", "natural site"),
+    "track": ("site naturel", "natural site"),
+    "path": ("site naturel", "natural site"),
+    "beach": ("plage", "beach"),
+    "beach_resort": ("station balnéaire", "seaside resort"),
+    "marina": ("marina", "marina"),
+    "zoo": ("zoo", "zoo"),
+    "theme_park": ("parc à thèmes", "theme park"),
+    "artwork": ("œuvre d'art", "artwork"),
+    "gallery": ("galerie", "gallery"),
+    "place_of_worship": ("lieu de culte", "place of worship"),
+    "mosque": ("mosquée", "mosque"),
+    "restaurant": ("restaurant", "restaurant"),
+    "cafe": ("café", "café"),
+    "fast_food": ("restauration rapide", "fast food"),
+    "bar": ("bar", "bar"),
+    "pub": ("pub", "pub"),
+    "hotel": ("hôtel", "hotel"),
+    "hostel": ("auberge", "hostel"),
+    "guest_house": ("maison d'hôtes", "guest house"),
+    "motel": ("motel", "motel"),
+    "apartment": ("appartement", "apartment"),
+    "camp_site": ("camping", "campsite"),
+    "caravan_site": ("aire de camping-car", "caravan site"),
+    "chalet": ("chalet", "chalet"),
+    "alpine_hut": ("refuge", "mountain hut"),
+    "sports_centre": ("complexe sportif", "sports centre"),
+    "water_park": ("parc aquatique", "water park"),
+    "bowling_alley": ("bowling", "bowling alley"),
+    "fitness_centre": ("salle de sport", "fitness centre"),
+    "golf_course": ("golf", "golf course"),
+    "amusement_arcade": ("salle de jeux", "amusement arcade"),
+    "escape_game": ("escape game", "escape room"),
+    "activity": ("activité", "activity"),
+    "leisure": ("loisir", "leisure"),
+    "place": ("lieu", "place"),
+}
+
+_UNKNOWN_CATEGORY_LABELS = ("lieu touristique", "tourist place")
+
+
+def category_label(category: str | None, language: str = "fr") -> str:
+    """Traduit une catégorie OSM technique en libellé voyageur lisible."""
+    key = normalize_name_key(category)
+    labels = _CATEGORY_LABELS.get(key, _UNKNOWN_CATEGORY_LABELS)
+    return labels[1] if language == "en" else labels[0]
+
+
+def display_place_name(name: str | None) -> str:
+    """Nom lisible d'un lieu (sans les traductions en écriture non latine)."""
+    raw = str(name or "").strip()
+    if not raw:
+        return "Lieu sans nom"
+    cleaned = strip_non_latin(raw)
+    return re.sub(r"\s+", " ", cleaned).strip() or raw
+
+
+def place_address(place: dict[str, Any]) -> str | None:
+    """Adresse courte du lieu, sans hiérarchie administrative technique."""
+    address = place.get("address")
+    city = place.get("city")
+    name = place.get("name")
+    simplified = simplify_address(
+        str(address) if address else None,
+        city=str(city) if city else None,
+        place_name=str(name) if name else None,
+    )
+    if simplified:
+        return simplified
+    if city:
+        return strip_non_latin(str(city))
+    return None
+
+
+def place_gps(place: dict[str, Any]) -> str | None:
+    """Coordonnées GPS formatées lorsque le lieu est géolocalisé."""
+    latitude = place.get("latitude")
+    longitude = place.get("longitude")
+    if latitude is None or longitude is None:
+        return None
+    try:
+        return f"{float(latitude):.5f}, {float(longitude):.5f}"
+    except (TypeError, ValueError):
+        return None
+
+
+def short_place_description(place: dict[str, Any], language: str = "fr") -> str:
+    """Description touristique courte, sans inventer d'information absente."""
+    description = place.get("description")
+    if isinstance(description, str) and description.strip():
+        cleaned = strip_non_latin(description)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        if len(cleaned) > 180:
+            cleaned = cleaned[:177].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+        if cleaned:
+            return cleaned
+
+    label = category_label(place.get("category"), language)
+    city = place.get("city")
+    if isinstance(city, str) and city.strip():
+        city_text = strip_non_latin(city)
+        if language == "en":
+            return f"{label.capitalize()} in {city_text}."
+        return f"{label.capitalize()} à {city_text}."
+    return f"{label.capitalize()}."
+
+
+def format_place_entry(
+    index: int,
+    place: dict[str, Any],
+    language: str = "fr",
+) -> str:
+    """Présente un lieu avec nom, catégorie, description, adresse et GPS."""
+    name = display_place_name(place.get("name"))
+    label = category_label(place.get("category"), language)
+    lines = [f"{index}. {name} — {label}"]
+    lines.append(f"   {short_place_description(place, language)}")
+
+    details: list[str] = []
+    if place.get("cuisine"):
+        details.append(
+            ("Cuisine : " if language != "en" else "Cuisine: ")
+            + strip_non_latin(str(place["cuisine"]))
+        )
+    if place.get("price"):
+        price_text = str(place["price"])
+        currency = place.get("price_currency")
+        if currency and currency not in price_text:
+            price_text = f"{price_text} {currency}"
+        details.append(
+            ("Prix indiqué : " if language != "en" else "Listed price: ")
+            + price_text
+        )
+    if place.get("opening_hours"):
+        details.append(
+            ("Horaires : " if language != "en" else "Opening hours: ")
+            + strip_non_latin(str(place["opening_hours"]))
+        )
+    if place.get("availability"):
+        details.append(
+            ("Disponibilité : " if language != "en" else "Availability: ")
+            + strip_non_latin(str(place["availability"]))
+        )
+    if details:
+        lines.append("   " + " · ".join(details))
+
+    address = place_address(place)
+    if address:
+        prefix = "Adresse : " if language != "en" else "Address: "
+        lines.append(f"   {prefix}{address}")
+    gps = place_gps(place)
+    if gps:
+        lines.append(f"   GPS : {gps}" if language != "en" else f"   GPS: {gps}")
+    return "\n".join(lines)
+
+
 def format_places_context(places: list[dict[str, Any]]) -> str:
-    """Met en forme une liste de lieux pour le prompt du LLM."""
+    """Met en forme une liste de lieux pour le prompt du LLM.
+
+    Le contexte reste factuel et compact : les longs ``display_name`` OSM et
+    les champs techniques sont remplacés par une adresse simplifiée et un
+    libellé de catégorie lisible.
+    """
     lines: list[str] = []
     for index, place in enumerate(places, start=1):
-        details = [f"{index}. {place.get('name', 'Sans nom')} ({place.get('category', 'lieu')})"]
-        if place.get("address"):
-            details.append(f"adresse: {place['address']}")
+        details = [
+            f"{index}. {display_place_name(place.get('name'))}",
+            f"catégorie: {category_label(place.get('category'))}",
+        ]
+        city = place.get("city")
+        if city:
+            details.append(f"ville: {strip_non_latin(str(city))}")
+        address = place_address(place)
+        if address:
+            details.append(f"adresse: {address}")
+        description = place.get("description")
+        if description:
+            details.append(f"description: {strip_non_latin(str(description))[:180]}")
         if place.get("cuisine"):
             details.append(f"cuisine: {place['cuisine']}")
         if place.get("website"):
@@ -84,12 +277,9 @@ def format_places_context(places: list[dict[str, Any]]) -> str:
             if source_url:
                 source_text = f"{source_text} ({source_url})"
             details.append(f"source: {source_text}")
-        if place.get("retrieved_at"):
-            details.append(f"récupéré: {place['retrieved_at']}")
-        if place.get("latitude") is not None and place.get("longitude") is not None:
-            details.append(
-                f"GPS: {place['latitude']:.5f}, {place['longitude']:.5f}"
-            )
+        gps = place_gps(place)
+        if gps:
+            details.append(f"GPS: {gps}")
         lines.append(" | ".join(details))
     return "\n".join(lines) if lines else "Aucun lieu disponible."
 
