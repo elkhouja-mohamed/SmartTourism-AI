@@ -4,7 +4,9 @@ from typing import Any
 
 from langchain_core.runnables import RunnableConfig
 
+from ai_agent.context import format_history_context
 from ai_agent.nodes.helpers import (
+    append_sources,
     format_places_context,
     get_llm_from_config,
     invoke_llm_text,
@@ -17,7 +19,9 @@ Construis un itinéraire jour par jour, réaliste et structuré.
 - Appuie-toi en priorité sur les lieux fournis (issus d'OpenStreetMap).
 - Tu peux suggérer des temps de visite ou repas, sans inventer de lieux précis
   non listés.
+- N'invente jamais les horaires, prix ou disponibilités absents du contexte.
 - Adapte le rythme à la durée, aux centres d'intérêt et aux contraintes.
+- Cite les liens de source fournis dans le contexte.
 - Réponds dans la langue de la demande."""
 
 
@@ -82,6 +86,7 @@ def trip_planning_node(
         f"Centres d'intérêt: {', '.join(interests) if interests else 'non précisés'}\n"
         f"Contraintes: {', '.join(constraints) if constraints else 'aucune'}\n"
         f"Demande: {state.get('query')}\n"
+        f"Historique récent:\n{format_history_context(state.get('history'))}\n"
         f"Lieux disponibles:\n{context}"
     )
     response = invoke_llm_text(
@@ -90,5 +95,6 @@ def trip_planning_node(
         human_prompt,
         fallback=_fallback_itinerary(destination, days, places),
     )
+    response = append_sources(response, places)
     steps.append("Itinéraire rédigé")
     return {"places": places, "response": response, "steps": steps}

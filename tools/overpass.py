@@ -1,6 +1,7 @@
 """Client Overpass API pour interroger les données OpenStreetMap."""
 
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -8,6 +9,7 @@ from loguru import logger
 
 from backend.core.config import get_settings
 from tools.models import Place
+from tools.normalization import build_osm_url, extract_availability, extract_price
 
 # Après un échec de toutes les instances, on évite de les réinterroger
 # immédiatement (circuit breaker) pour ne pas ralentir chaque requête.
@@ -26,6 +28,19 @@ CATEGORY_FILTERS: dict[str, str] = {
     "historic": '["historic"]',
     "leisure": '["leisure"~"park|garden|nature_reserve|beach_resort|marina"]',
     "restaurant": '["amenity"~"restaurant|cafe|fast_food|bar|pub"]',
+    "accommodation": (
+        '["tourism"~"hotel|hostel|guest_house|motel|apartment|'
+        'camp_site|caravan_site|chalet|alpine_hut"]'
+    ),
+    "activity": (
+        '["tourism"~"attraction|museum|monument|viewpoint|artwork|gallery|'
+        'zoo|theme_park"]'
+    ),
+    "leisure_activity": (
+        '["leisure"~"park|garden|nature_reserve|beach_resort|marina|'
+        'sports_centre|water_park|bowling_alley|fitness_centre|golf_course|'
+        'amusement_arcade|escape_game"]'
+    ),
 }
 
 
@@ -143,6 +158,9 @@ def _parse_element(element: dict[str, Any]) -> Place | None:
     except (TypeError, ValueError):
         osm_id = None
 
+    price, price_currency = extract_price(tags)
+    source_url = build_osm_url(element.get("type"), osm_id)
+
     return Place(
         name=name,
         category=str(category),
@@ -154,6 +172,13 @@ def _parse_element(element: dict[str, Any]) -> Place | None:
         website=tags.get("website") or tags.get("contact:website"),
         opening_hours=tags.get("opening_hours"),
         cuisine=tags.get("cuisine"),
+        price=price,
+        price_currency=price_currency,
+        availability=extract_availability(tags),
+        source="openstreetmap",
+        source_name="OpenStreetMap (Overpass)",
+        source_url=source_url,
+        retrieved_at=datetime.now(UTC),
         osm_type=element.get("type"),
         osm_id=osm_id,
     )

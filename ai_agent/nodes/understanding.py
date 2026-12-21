@@ -5,9 +5,87 @@ from typing import Any
 
 from langchain_core.runnables import RunnableConfig
 
-from ai_agent.intent import analyze_query, entity_dict
+from ai_agent.intent import (
+    QueryEntities,
+    analyze_query,
+    detect_itinerary_modification,
+    entity_dict,
+)
 from ai_agent.nodes.helpers import get_llm_from_config
-from ai_agent.state import AgentState
+from ai_agent.state import AgentState, Intent
+
+_INTENTS_REQUIRING_DESTINATION = {
+    Intent.TOURISM_SEARCH,
+    Intent.TRIP_PLANNING,
+    Intent.RESTAURANTS,
+    Intent.ACCOMMODATIONS,
+    Intent.ACTIVITIES,
+    Intent.BUDGET,
+}
+
+
+def _previous_entities(state: AgentState) -> QueryEntities:
+    raw = state.get("entities")
+    if not isinstance(raw, dict):
+        return QueryEntities()
+    try:
+        return QueryEntities(**raw)
+    except Exception:  # noqa: BLE001 - état ancien/incomplet toléré
+        return QueryEntities()
+
+
+def _merge_with_conversation_context(
+    current: QueryEntities,
+    previous: QueryEntities,
+    program: dict[str, Any] | None,
+) -> QueryEntities:
+    """Fusionne les entités du tour courant avec la mémoire de la conversation.
+
+    Les valeurs explicitement présentes dans la demande actuelle priment. Les
+    informations absentes sont reprises de l'état précédent puis du programme
+    mémorisé, sans jamais être inventées.
+    """
+    program_destination = None
+    program_days = None
+    program_budget = None
+    program_currency = None
+    if isinstance(program, dict):
+        if isinstance(program.get("destination"), str):
+            program_destination = program["destination"]
+        try:
+            if program.get("days") is not None:
+                program_days = int(program["days"])
+        except (TypeError, ValueError):
+            program_days = None
+        try:
+            if program.get("budget") is not None:
+                program_budget = float(program["budget"])
+        except (TypeError, ValueError):
+            program_budget = None
+        if isinstance(program.get("currency"), str):
+            program_currency = program["currency"]
+
+    budget = current.budget if current.budget is not None else previous.budget
+    if budget is None:
+        budget = program_budget
+    currency = current.currency or previous.currency or program_currency
+
+    return QueryEntities(
+        destination=current.destination or previous.destination or program_destination,
+        duration_days=(
+            current.duration_days
+            or previous.duration_days
+            or program_days
+        ),
+        budget=budget,
+        currency=currency,
+        interests=list(
+            dict.fromkeys([*current.interests, *previous.interests])
+        ),
+        constraints=list(
+            dict.fromkeys([*current.constraints, *previous.constraints])
+        ),
+    )
 
 _FRENCH_MARKERS = {
     "je", "veux", "visiter", "que", "quoi", "ou", "où", "avec", "pour",
@@ -48,7 +126,7 @@ def detect_intent(
     state: AgentState,
     config: RunnableConfig | None = None,
 ) -> dict[str, Any]:
-    """Analyse l'intention et extrait les entités de la demande."""
+    """Analyse l'intention, résout le contexte et détecte les modifications."""
     configurable = (config or {}).get("configurable", {})
     use_llm = configurable.get("use_llm", True)
     llm = get_llm_from_config(config)
@@ -56,17 +134,84 @@ def detect_intent(
         use_llm = False
 
     query = state.get("normalized_query") or state.get("query") or ""
-    analysis = analyze_query(query, llm=llm, use_llm=use_llm)
+    analysis = analyze_query(
+        query,
+        llm=llm,
+        use_llm=use_llm,
+        history=state.get("history") or [],
+    )
+
+    program = state.get("program")
+    previous = _previous_entities(state)
+    merged = _merge_with_conversation_context(
+        analysis.entities,
+        previous,
+        program if isinstance(program, dict) else None,
+    )
+
+    modification = detect_itinerary_modification(query)
+    intent = analysis.intent
+    confidence = analysis.confidence
+    clarification_needed = False
+    clarification_reason: str | None = None
+    missing_fields: list[str] = []
+
+    if modification is not None:
+        intent = Intent.TRIP_PLANNING
+        confidence = max(confidence, 0.85)
+        if not modification.get("target"):
+            missing_fields.append("target")
+        if not isinstance(program, dict) or not program.get("items"):
+            clarification_needed = True
+            clarification_reason = "no_program"
+            missing_fields.append("programme")
+        elif not modification.get("target"):
+            clarification_needed = True
+            clarification_reason = "missing_modification_target"
+        elif modification.get("day") is None:
+            clarification_needed = True
+            clarification_reason = "missing_modification_day"
+            missing_fields.append("jour")
+        else:
+            try:
+                program_days = int(program.get("days") or len(program.get("items") or []))
+            except (TypeError, ValueError):
+                program_days = 0
+            if program_days and int(modification["day"]) > program_days:
+                clarification_needed = True
+                clarification_reason = "modification_day_out_of_range"
+                missing_fields.append("jour")
+    elif intent in _INTENTS_REQUIRING_DESTINATION and not merged.destination:
+        clarification_needed = True
+        clarification_reason = "missing_destination"
+        missing_fields.append("destination")
+
+    step = (
+        f"Intention: {intent.value} "
+        f"(confiance {confidence:.2f}, source {analysis.source})"
+    )
+    if modification is not None:
+        step += (
+            f" — modification {modification.get('action')} "
+            f"{modification.get('target') or 'programme'}"
+            + (
+                f" jour {modification.get('day')}"
+                if modification.get("day")
+                else ""
+            )
+        )
 
     return {
-        "intent": analysis.intent,
-        "confidence": analysis.confidence,
+        "intent": intent,
+        "confidence": confidence,
         "analysis_source": analysis.source,
-        "entities": entity_dict(analysis),
-        "steps": [
-            (
-                f"Intention: {analysis.intent.value} "
-                f"(confiance {analysis.confidence:.2f}, source {analysis.source})"
-            )
-        ],
+        "entities": entity_dict(
+            analysis.model_copy(update={"entities": merged})
+        ),
+        "modification": modification,
+        "modification_result": None,
+        "clarification_needed": clarification_needed,
+        "clarification_reason": clarification_reason,
+        "missing_fields": list(dict.fromkeys(missing_fields)),
+        "steps": [step],
     }

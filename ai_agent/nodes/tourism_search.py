@@ -4,7 +4,9 @@ from typing import Any
 
 from langchain_core.runnables import RunnableConfig
 
+from ai_agent.context import format_history_context
 from ai_agent.nodes.helpers import (
+    append_sources,
     format_places_context,
     get_llm_from_config,
     invoke_llm_text,
@@ -16,6 +18,9 @@ _SYSTEM_PROMPT = """Tu es un agent touristique. À partir des lieux fournis
 (issus d'OpenStreetMap), rédige une réponse concise et utile pour le voyageur.
 - Utilise uniquement les lieux listés, sans en inventer.
 - Présente 5 à 8 lieux maximum avec une courte phrase de description.
+- Compare brièvement les options (catégorie, localisation) pour aider au choix.
+- N'invente jamais les horaires, prix ou disponibilités absents du contexte.
+- Cite les liens de source fournis dans le contexte.
 - Réponds dans la langue de la demande."""
 
 
@@ -65,6 +70,7 @@ def tourism_search_node(
     human_prompt = (
         f"Destination: {destination}\n"
         f"Demande: {state.get('query')}\n"
+        f"Historique récent:\n{format_history_context(state.get('history'))}\n"
         f"Lieux disponibles:\n{context}"
     )
     response = invoke_llm_text(
@@ -73,5 +79,6 @@ def tourism_search_node(
         human_prompt,
         fallback=_fallback_response(destination, places),
     )
+    response = append_sources(response, places)
     steps.append("Réponse touristique formulée")
     return {"places": places, "response": response, "steps": steps}

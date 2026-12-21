@@ -2,12 +2,14 @@
 
 import math
 import time
+from datetime import UTC, datetime
 
 import httpx
 from loguru import logger
 
 from backend.core.config import get_settings
 from tools.models import GeoPoint, Place
+from tools.normalization import build_osm_url, extract_availability, extract_price
 
 # Politique d'utilisation Nominatim : au plus une requête par seconde
 NOMINATIM_MIN_INTERVAL_SECONDS = 1.0
@@ -81,10 +83,13 @@ def search_pois_nominatim(
     limit: int = 8,
     allowed_categories: set[str] | None = None,
     excluded_types: set[str] | None = None,
+    allowed_types: set[str] | None = None,
 ) -> list[Place]:
     """Recherche des POI dans une zone bornée via Nominatim.
 
     Sert de source de repli fiable lorsque l'API Overpass est indisponible.
+    Les résultats sont filtrés par catégorie et/ou type lorsque des filtres
+    sont fournis, afin de ne retourner que la famille de lieux demandée.
     """
     settings = get_settings()
     url = f"{settings.nominatim_url.rstrip('/')}/search"
@@ -131,7 +136,10 @@ def search_pois_nominatim(
             category_group = item.get("category")
             if allowed_categories and category_group not in allowed_categories:
                 continue
-            if excluded_types and item.get("type") in excluded_types:
+            item_type = item.get("type")
+            if allowed_types and item_type not in allowed_types:
+                continue
+            if excluded_types and item_type in excluded_types:
                 continue
 
             display_name = item.get("display_name") or ""
@@ -159,6 +167,8 @@ def search_pois_nominatim(
                 osm_id = int(osm_id) if osm_id is not None else None
             except (TypeError, ValueError):
                 osm_id = None
+            osm_type = item.get("osm_type")
+            price, price_currency = extract_price(extratags)
             seen_names.add(name)
             places.append(
                 Place(
@@ -172,8 +182,14 @@ def search_pois_nominatim(
                     or extratags.get("contact:website"),
                     opening_hours=extratags.get("opening_hours"),
                     cuisine=extratags.get("cuisine"),
+                    price=price,
+                    price_currency=price_currency,
+                    availability=extract_availability(extratags),
                     source="openstreetmap-nominatim",
-                    osm_type=item.get("osm_type"),
+                    source_name="OpenStreetMap (Nominatim)",
+                    source_url=build_osm_url(osm_type, osm_id),
+                    retrieved_at=datetime.now(UTC),
+                    osm_type=osm_type,
                     osm_id=osm_id,
                 )
             )

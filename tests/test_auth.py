@@ -382,6 +382,52 @@ def test_authenticated_agent_ask_saves_history(auth_env, monkeypatch):
         assert entry.user_id == user.id
 
 
+def test_authenticated_agent_ask_accepts_persistent_conversation(auth_env, monkeypatch):
+    client, factory = auth_env
+    token = _signup(client).json()["access_token"]
+    conversation_id = client.post(
+        "/api/conversations",
+        headers=_auth_header(token),
+    ).json()["id"]
+
+    calls: list[dict] = []
+
+    def fake_run_agent(query, **kwargs):
+        calls.append({"query": query, **kwargs})
+        return {
+            "query": query,
+            "language": "fr",
+            "intent": Intent.TOURISM_SEARCH,
+            "confidence": 0.9,
+            "analysis_source": "rules",
+            "entities": {"destination": "Marrakech"},
+            "places": [],
+            "response": "Voici quelques lieux à Marrakech.",
+            "steps": ["Recherche terminée"],
+        }
+
+    monkeypatch.setattr(routes_agent, "run_agent", fake_run_agent)
+
+    response = client.post(
+        "/api/agent/ask",
+        json={"query": "Que visiter ?", "conversation_id": conversation_id},
+        headers=_auth_header(token),
+    )
+
+    assert response.status_code == 200
+    assert calls[0]["conversation_id"] == conversation_id
+    assert calls[0]["thread_id"].endswith(f":conversation:{conversation_id}")
+
+    detail = client.get(
+        f"/api/conversations/{conversation_id}",
+        headers=_auth_header(token),
+    ).json()
+    assert [message["role"] for message in detail["messages"]] == [
+        "user",
+        "assistant",
+    ]
+
+
 def test_anonymous_agent_ask_does_not_save_history(auth_env, monkeypatch):
     client, factory = auth_env
 

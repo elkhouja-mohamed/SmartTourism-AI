@@ -49,7 +49,7 @@ def export_raw_places(
         "city": city,
         "generated_at": datetime.now(UTC).isoformat(),
         "count": len(places),
-        "places": [place.model_dump() for place in places],
+        "places": [place.model_dump(mode="json") for place in places],
     }
     return _write_payload(payload, path)
 
@@ -66,6 +66,6 @@ def export_processed_places(
         "city": city,
         "generated_at": datetime.now(UTC).isoformat(),
         "count": len(places),
-        "places": [place.model_dump() for place in places],
+        "places": [place.model_dump(mode="json") for place in places],
     }
     return _write_payload(payload, path)

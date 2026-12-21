@@ -16,6 +16,11 @@ class AgentRequest(BaseModel):
         max_length=2000,
         description="Demande en langage naturel de l'utilisateur",
     )
+    conversation_id: int | None = Field(
+        default=None,
+        ge=1,
+        description="Conversation persistante existante (utilisateurs authentifiés)",
+    )
 
 
 class AgentResponse(BaseModel):

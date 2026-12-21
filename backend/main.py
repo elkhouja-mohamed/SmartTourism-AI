@@ -5,6 +5,7 @@ from loguru import logger
 
 from backend.api.routes_agent import router as agent_router
 from backend.api.routes_auth import router as auth_router
+from backend.api.routes_conversations import router as conversations_router
 from backend.api.routes_history import router as history_router
 from backend.database.session import init_db
 
@@ -28,6 +29,7 @@ app = FastAPI(
 
 app.include_router(agent_router)
 app.include_router(auth_router)
+app.include_router(conversations_router)
 app.include_router(history_router)
 
 

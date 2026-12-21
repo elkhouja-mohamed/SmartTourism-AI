@@ -6,7 +6,9 @@ Le format commun est le modèle Pydantic `Place`. Les champs absents restent à
 
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from typing import Any
+from urllib.parse import quote_plus
 
 from tools.models import Place
 
@@ -23,6 +25,22 @@ EXCLUDED_TOURISM_TYPES = {
     "alpine_hut",
     "information",
 }
+
+# Balises OSM contenant un prix explicitement renseigné.
+_PRICE_TAGS = (
+    "charge",
+    "price",
+    "ticket",
+    "admission",
+    "entrance",
+    "fee:amount",
+)
+
+# Balises OSM contenant une devise explicitement renseignée.
+_CURRENCY_TAGS = ("charge:currency", "price:currency", "currency")
+
+# Balises OSM contenant une information de disponibilité explicite.
+_AVAILABILITY_TAGS = ("availability", "available")
 
 # Valeurs génériques considérées comme des informations manquantes
 _PLACEHOLDER_VALUES = {
@@ -50,6 +68,70 @@ def clean_text(value: str | None) -> str | None:
     if text.lower() in _PLACEHOLDER_VALUES:
         return None
     return text
+
+
+def build_osm_url(osm_type: str | None, osm_id: int | None) -> str | None:
+    """Construit l'URL OpenStreetMap de l'objet source, si elle est connue."""
+    object_type = (osm_type or "").strip().lower()
+    if object_type not in {"node", "way", "relation"} or osm_id is None:
+        return None
+    try:
+        object_id = int(osm_id)
+    except (TypeError, ValueError):
+        return None
+    if object_id <= 0:
+        return None
+    return f"https://www.openstreetmap.org/{object_type}/{object_id}"
+
+
+def build_osm_search_url(name: str, city: str | None = None) -> str:
+    """Construit une URL de recherche OpenStreetMap consultable."""
+    query = " ".join(part for part in (name.strip(), (city or "").strip()) if part)
+    return f"https://www.openstreetmap.org/search?query={quote_plus(query)}"
+
+
+def extract_price(tags: Mapping[str, Any] | None) -> tuple[str | None, str | None]:
+    """Extrait un prix et sa devise depuis des balises OSM.
+
+    Seules les valeurs explicitement présentes sont retournées. ``fee=yes``
+    indique que le lieu est payant mais ne permet pas de connaître le montant :
+    dans ce cas, le prix reste ``None``. ``fee=no`` est une information
+    explicite de gratuité et est restitué sous la forme ``Gratuit``.
+    """
+    if not tags:
+        return None, None
+
+    price: str | None = None
+    for key in _PRICE_TAGS:
+        candidate = clean_text(tags.get(key))
+        if candidate and candidate.lower() not in {"yes", "no", "true", "false", "free"}:
+            price = candidate
+            break
+
+    if price is None:
+        fee = clean_text(tags.get("fee"))
+        if fee and fee.lower() in {"no", "false", "0", "non"}:
+            price = "Gratuit"
+
+    currency = None
+    for key in _CURRENCY_TAGS:
+        currency = clean_text(tags.get(key))
+        if currency:
+            currency = currency.upper()
+            break
+
+    return price, currency
+
+
+def extract_availability(tags: Mapping[str, Any] | None) -> str | None:
+    """Retourne une disponibilité uniquement si la source l'indique clairement."""
+    if not tags:
+        return None
+    for key in _AVAILABILITY_TAGS:
+        value = clean_text(tags.get(key))
+        if value:
+            return value
+    return None
 
 
 def normalize_name_key(value: str | None) -> str:
@@ -99,7 +181,13 @@ def normalize_place(place: Place, city: str | None = None) -> Place | None:
             "opening_hours": _optional(place.opening_hours),
             "website": _optional(place.website),
             "cuisine": _optional(place.cuisine),
+            "price": _optional(place.price),
+            "price_currency": _optional(place.price_currency),
+            "availability": _optional(place.availability),
             "source": _optional(place.source) or "openstreetmap",
+            "source_name": _optional(place.source_name),
+            "source_url": _optional(place.source_url),
+            "retrieved_at": place.retrieved_at,
             "osm_type": osm_type,
             "latitude": float(place.latitude),
             "longitude": float(place.longitude),
@@ -116,6 +204,12 @@ def _merge_missing(primary: Place, duplicate: Place) -> Place:
         "opening_hours",
         "website",
         "cuisine",
+        "price",
+        "price_currency",
+        "availability",
+        "source_name",
+        "source_url",
+        "retrieved_at",
         "city",
         "osm_type",
         "osm_id",

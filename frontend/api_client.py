@@ -6,6 +6,7 @@ from typing import Any
 import requests
 
 API_URL = os.getenv("API_URL", "http://localhost:8000").rstrip("/")
+CONNECTION_ERROR_MESSAGE = "Aucune connexion disponible"
 
 
 class ApiError(Exception):
@@ -66,7 +67,9 @@ def _request(
             timeout=timeout,
         )
     except requests.RequestException as exc:
-        raise ApiError(f"Impossible de contacter l'API : {exc}") from exc
+        # Ne jamais exposer les détails techniques (URL, hôte, port, errno)
+        # dans l'interface : l'utilisateur reçoit un message clair et unique.
+        raise ApiError(CONNECTION_ERROR_MESSAGE) from exc
 
     if response.status_code >= 400:
         raise ApiError(
@@ -128,6 +131,67 @@ def ask_agent(query: str, token: str | None = None) -> dict[str, Any]:
         "/api/agent/ask",
         token=token,
         json={"query": query},
+    )
+
+
+def create_conversation(
+    token: str,
+    title: str | None = None,
+) -> dict[str, Any]:
+    """Crée une nouvelle conversation pour l'utilisateur connecté."""
+    payload = {"title": title} if title else {}
+    return _request(
+        "POST",
+        "/api/conversations",
+        token=token,
+        json=payload,
+        timeout=30,
+    )
+
+
+def get_conversations(token: str, limit: int = 100) -> list[dict[str, Any]]:
+    """Retourne les conversations récentes de l'utilisateur connecté."""
+    conversations = _request(
+        "GET",
+        "/api/conversations",
+        token=token,
+        timeout=30,
+    )
+    return list(conversations or [])[: max(1, int(limit))]
+
+
+def get_conversation(token: str, conversation_id: int) -> dict[str, Any]:
+    """Retourne une conversation avec ses messages."""
+    return _request(
+        "GET",
+        f"/api/conversations/{int(conversation_id)}",
+        token=token,
+        timeout=30,
+    )
+
+
+def delete_conversation(token: str, conversation_id: int) -> None:
+    """Supprime une conversation appartenant à l'utilisateur connecté."""
+    _request(
+        "DELETE",
+        f"/api/conversations/{int(conversation_id)}",
+        token=token,
+        timeout=30,
+    )
+
+
+def send_conversation_message(
+    token: str,
+    conversation_id: int,
+    content: str,
+) -> dict[str, Any]:
+    """Envoie un message à l'agent dans une conversation existante."""
+    return _request(
+        "POST",
+        f"/api/conversations/{int(conversation_id)}/messages",
+        token=token,
+        json={"content": content},
+        timeout=180,
     )
 
 

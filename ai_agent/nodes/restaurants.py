@@ -4,7 +4,9 @@ from typing import Any
 
 from langchain_core.runnables import RunnableConfig
 
+from ai_agent.context import format_history_context
 from ai_agent.nodes.helpers import (
+    append_sources,
     format_places_context,
     get_llm_from_config,
     invoke_llm_text,
@@ -17,7 +19,11 @@ _SYSTEM_PROMPT = """Tu es un agent touristique spécialisé gastronomie.
 réponse concise pour le voyageur.
 - Utilise uniquement les lieux listés, sans en inventer.
 - Mentionne la catégorie et la cuisine quand elles sont connues.
+- Compare plusieurs adresses (catégorie, cuisine, prix uniquement s'il est
+  explicitement fourni) pour aider au choix.
 - Tiens compte des contraintes éventuelles (petit budget, végétarien...).
+- N'invente jamais les horaires, prix ou disponibilités absents du contexte.
+- Cite les liens de source fournis dans le contexte.
 - Réponds dans la langue de la demande."""
 
 
@@ -66,6 +72,7 @@ def restaurant_node(
         f"Destination: {destination}\n"
         f"Demande: {state.get('query')}\n"
         f"Contraintes: {', '.join(constraints) if constraints else 'aucune'}\n"
+        f"Historique récent:\n{format_history_context(state.get('history'))}\n"
         f"Restaurants disponibles:\n{context}"
     )
     response = invoke_llm_text(
@@ -74,5 +81,6 @@ def restaurant_node(
         human_prompt,
         fallback=_fallback_response(destination, places),
     )
+    response = append_sources(response, places)
     steps.append("Recommandations restaurants formulées")
     return {"places": places, "response": response, "steps": steps}

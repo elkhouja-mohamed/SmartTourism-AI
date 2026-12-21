@@ -15,6 +15,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field
 
+from ai_agent.context import sanitize_history
 from ai_agent.llm import get_llm, llm_is_configured
 from ai_agent.state import Intent
 
@@ -95,6 +96,37 @@ _INTENT_KEYWORDS: dict[Intent, list[tuple[str, int]]] = {
         ("cost", 3),
         ("price", 3),
         ("cheap", 3),
+    ],
+    Intent.ACCOMMODATIONS: [
+        ("hotel", 4),
+        ("hebergement", 4),
+        ("auberge", 4),
+        ("hostel", 4),
+        ("riad", 4),
+        ("camping", 4),
+        ("dormir", 4),
+        ("logement", 4),
+        ("guest house", 4),
+        ("guesthouse", 4),
+        ("chambre d'hote", 4),
+        ("accommodation", 4),
+        ("lodging", 4),
+    ],
+    Intent.ACTIVITIES: [
+        ("activite", 5),
+        ("loisir", 4),
+        ("sport", 4),
+        ("excursion", 4),
+        ("randonnee", 4),
+        ("plongee", 4),
+        ("atelier", 3),
+        ("spectacle", 3),
+        ("kayak", 3),
+        ("surf", 3),
+        ("parc d'attractions", 4),
+        ("activity", 4),
+        ("activities", 4),
+        ("entertainment", 4),
     ],
     Intent.TRIP_PLANNING: [
         ("itineraire", 4),
@@ -274,14 +306,20 @@ def classify_intent_by_rules(query: str) -> IntentAnalysis:
 
 _SYSTEM_PROMPT = """Tu es le module de compréhension d'un agent touristique.
 Analyse la demande de l'utilisateur et classe-la dans UNE intention parmi :
-- tourism_search : chercher des lieux à visiter, monuments, musées, activités
+- tourism_search : chercher des lieux à visiter, monuments, musées, attractions
 - trip_planning : organiser un itinéraire ou un programme de séjour
 - restaurants : chercher où manger, restaurants, cafés, spécialités culinaires
+- accommodations : chercher un hôtel, une auberge, un camping ou un hébergement
+- activities : chercher des activités culturelles, sportives ou de loisirs
 - budget : estimer ou planifier un budget, connaître des prix/coûts
 - general : salutation, question hors sujet ou demande trop vague
 
 Extrais aussi les entités présentes explicitement : destination, durée en jours,
 budget et devise, centres d'intérêt, contraintes.
+Si la demande actuelle fait référence au contexte précédent (par exemple
+« et pour 2 jours ? » ou « où manger là-bas ? »), utilise l'historique pour
+résoudre la destination, la durée ou le budget implicites, sans inventer
+d'informations absentes de la conversation.
 Réponds uniquement avec le schéma structuré demandé, en français pour `reasoning`.
 """
 
@@ -298,9 +336,91 @@ def _merge_entities(primary: QueryEntities, fallback: QueryEntities) -> QueryEnt
     )
 
 
-def _analyze_with_llm(query: str, llm: BaseChatModel) -> IntentAnalysis:
+def _apply_history_context(
+    analysis: IntentAnalysis,
+    history: list[dict[str, str]],
+) -> IntentAnalysis:
+    """Complète les entités manquantes avec les échanges précédents.
+
+    Sert notamment de repli déterministe (sans LLM) pour les questions de
+    suivi comme « Où manger ? » après « Planifie 3 jours à Marrakech ».
+    """
+    if not history:
+        return analysis
+
+    entities = analysis.entities.model_copy(deep=True)
+    context_destination: str | None = None
+    context_duration: int | None = None
+    context_budget: float | None = None
+    context_currency: str | None = None
+    context_interests: list[str] = []
+    context_constraints: list[str] = []
+
+    for message in reversed(history):
+        if message.get("role") != "user":
+            continue
+        previous = extract_entities_from_rules(message.get("content", ""))
+        if context_destination is None:
+            context_destination = previous.destination
+        if context_duration is None:
+            context_duration = previous.duration_days
+        if context_budget is None:
+            context_budget = previous.budget
+        if context_currency is None:
+            context_currency = previous.currency
+        for interest in reversed(previous.interests):
+            if interest not in context_interests:
+                context_interests.append(interest)
+        for constraint in reversed(previous.constraints):
+            if constraint not in context_constraints:
+                context_constraints.append(constraint)
+        if all(
+            value is not None
+            for value in (
+                context_destination,
+                context_duration,
+                context_budget,
+                context_currency,
+            )
+        ) and context_interests and context_constraints:
+            break
+
+    if not entities.destination and context_destination:
+        entities.destination = context_destination
+    if (
+        entities.duration_days is None
+        and context_duration is not None
+        and analysis.intent in (Intent.TRIP_PLANNING, Intent.BUDGET)
+    ):
+        entities.duration_days = context_duration
+    if (
+        entities.budget is None
+        and context_budget is not None
+        and analysis.intent == Intent.BUDGET
+    ):
+        entities.budget = context_budget
+        if not entities.currency and context_currency:
+            entities.currency = context_currency
+    if not entities.interests and context_interests:
+        entities.interests = context_interests
+    if not entities.constraints and context_constraints:
+        entities.constraints = context_constraints
+
+    return analysis.model_copy(update={"entities": entities})
+
+
+def _analyze_with_llm(
+    query: str,
+    llm: BaseChatModel,
+    *,
+    history: list[dict[str, str]] | None = None,
+) -> IntentAnalysis:
     structured_llm = llm.with_structured_output(IntentAnalysis)
-    messages = [("system", _SYSTEM_PROMPT), ("human", query)]
+    messages: list[tuple[str, str]] = [("system", _SYSTEM_PROMPT)]
+    for message in sanitize_history(history, max_messages=10):
+        role = "human" if message["role"] == "user" else "ai"
+        messages.append((role, message["content"]))
+    messages.append(("human", query))
     result = structured_llm.invoke(messages)
     if isinstance(result, dict):
         result = IntentAnalysis(**result)
@@ -315,13 +435,19 @@ def analyze_query(
     llm: BaseChatModel | None = None,
     *,
     use_llm: bool = True,
+    history: list[dict[str, str]] | None = None,
 ) -> IntentAnalysis:
     """Analyse complète d'une demande (intention + entités).
 
     Le LLM est utilisé lorsqu'il est disponible ; en cas d'erreur ou si la clé
     est absente, l'analyse par règles prend automatiquement le relais.
+    L'historique permet de résoudre les références aux messages précédents.
     """
-    rule_analysis = classify_intent_by_rules(query)
+    history = sanitize_history(history)
+    rule_analysis = _apply_history_context(
+        classify_intent_by_rules(query),
+        history,
+    )
 
     if not use_llm:
         return rule_analysis
@@ -336,7 +462,7 @@ def analyze_query(
             return rule_analysis
 
     try:
-        llm_analysis = _analyze_with_llm(query, llm)
+        llm_analysis = _analyze_with_llm(query, llm, history=history)
         merged = _merge_entities(llm_analysis.entities, rule_analysis.entities)
         return IntentAnalysis(
             intent=llm_analysis.intent,
@@ -353,3 +479,178 @@ def analyze_query(
 def entity_dict(analysis: IntentAnalysis) -> dict[str, Any]:
     """Convertit les entités en dictionnaire sérialisable pour l'état LangGraph."""
     return analysis.entities.model_dump()
+
+
+# ---------------------------------------------------------------------------
+# Détection des demandes de modification d'itinéraire
+# ---------------------------------------------------------------------------
+
+_ORDINAL_DAYS: dict[str, int] = {
+    "premier": 1,
+    "premiere": 1,
+    "1er": 1,
+    "1ere": 1,
+    "deuxieme": 2,
+    "second": 2,
+    "seconde": 2,
+    "2e": 2,
+    "2eme": 2,
+    "troisieme": 3,
+    "3e": 3,
+    "3eme": 3,
+    "quatrieme": 4,
+    "4e": 4,
+    "4eme": 4,
+    "cinquieme": 5,
+    "5e": 5,
+    "5eme": 5,
+    "sixieme": 6,
+    "septieme": 7,
+    "huitieme": 8,
+    "neuvieme": 9,
+    "dixieme": 10,
+}
+
+_MODIFICATION_TARGETS: dict[str, tuple[str, ...]] = {
+    "restaurant": (
+        "restaurant",
+        "resto",
+        "diner",
+        "dejeuner",
+        "manger",
+        "brunch",
+        "cafe",
+        "repas",
+    ),
+    "accommodation": (
+        "hotel",
+        "hebergement",
+        "auberge",
+        "hostel",
+        "riad",
+        "camping",
+        "logement",
+        "guest house",
+        "guesthouse",
+        "chambre d'hote",
+        "dormir",
+    ),
+    "activity": (
+        "activite",
+        "loisir",
+        "excursion",
+        "randonnee",
+        "sport",
+        "atelier",
+        "spectacle",
+        "kayak",
+        "surf",
+    ),
+    "place": (
+        "lieu",
+        "visite",
+        "monument",
+        "musee",
+        "attraction",
+        "site",
+        "jardin",
+    ),
+}
+
+_ACTION_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("remove", r"\b(?:supprime|supprimer|enleve|enlever|retire|retirer|remove)\b"),
+    ("add", r"\b(?:ajoute|ajouter|add)\b"),
+    (
+        "replace",
+        r"\b(?:remplace|remplacer|change|changer|modifie|modifier|swap|replace)\b",
+    ),
+)
+
+_CUISINE_PATTERNS: dict[str, str] = {
+    "marocaine": "marocaine",
+    "italienne": "italienne",
+    "francaise": "francaise",
+    "japonaise": "japonaise",
+    "chinoise": "chinoise",
+    "indienne": "indienne",
+    "libanaise": "libanaise",
+    "mexicaine": "mexicaine",
+    "vegetarienne": "vegetarienne",
+}
+
+
+def extract_cuisine(query: str) -> str | None:
+    """Détecte une cuisine explicitement demandée dans une requête."""
+    normalized = _normalize(query)
+    for marker, cuisine in _CUISINE_PATTERNS.items():
+        # Gère les variantes masculin/féminin : marocain / marocaine.
+        stem = marker.removesuffix("e")
+        if stem and stem in normalized:
+            return cuisine
+    return None
+
+
+def detect_itinerary_modification(query: str) -> dict[str, Any] | None:
+    """Détecte une demande de modification ciblée d'un programme existant.
+
+    Exemples reconnus : « Remplace le restaurant du deuxième jour »,
+    « Change l'hôtel du 2e jour », « Supprime l'activité du jour 3 ».
+    Retourne ``None`` si la requête ne demande pas de modification.
+    """
+    normalized = _normalize(query)
+    action: str | None = None
+    for candidate, pattern in _ACTION_PATTERNS:
+        if re.search(pattern, normalized):
+            action = candidate
+            break
+    if action is None:
+        return None
+
+    target: str | None = None
+    for candidate, keywords in _MODIFICATION_TARGETS.items():
+        if any(keyword in normalized for keyword in keywords):
+            target = candidate
+            break
+
+    day: int | None = None
+    day_match = re.search(
+        r"\b(?:jour|day)\s*(?:n[°o]\s*)?(\d{1,3})\b",
+        normalized,
+    )
+    if day_match is None:
+        day_match = re.search(
+            r"\b(\d{1,3})\s*(?:er|ere|e|eme)?\s*(?:jour|day)\b",
+            normalized,
+        )
+    if day_match is not None:
+        value = int(day_match.group(1))
+        if 1 <= value <= 365:
+            day = value
+    if day is None:
+        for marker, value in _ORDINAL_DAYS.items():
+            if re.search(rf"\b{re.escape(marker)}\s+(?:jour|day)\b", normalized):
+                day = value
+                break
+
+    # Une phrase comme « modifie mon programme » reste une demande de
+    # modification, même si la cible ou le jour manquent : l'agent demandera
+    # alors la précision nécessaire.
+    modification_context = target is not None or day is not None or any(
+        marker in normalized
+        for marker in (
+            "programme",
+            "itineraire",
+            "sejour",
+            "planning",
+            "voyage",
+        )
+    )
+    if not modification_context:
+        return None
+
+    return {
+        "action": action,
+        "target": target,
+        "day": day,
+        "cuisine": extract_cuisine(query) if target == "restaurant" else None,
+    }

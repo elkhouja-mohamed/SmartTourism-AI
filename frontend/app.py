@@ -12,6 +12,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from frontend import api_client
 from frontend.views.agent_chat import render_agent_chat
+from frontend.views.conversation_sidebar import render_conversation_sidebar
 from frontend.views.login import render_login
 from frontend.views.signup import render_signup
 from frontend.views.user_space import render_user_space
@@ -70,6 +71,29 @@ _CSS = """
     h1, h2, h3 {
         color: #0f3d3e;
     }
+    [data-testid="stChatMessage"] {
+        background: rgba(255, 255, 255, 0.88);
+        border: 1px solid rgba(15, 118, 110, 0.12);
+        border-radius: 18px;
+        box-shadow: 0 4px 14px rgba(15, 61, 62, 0.04);
+        margin-bottom: 0.65rem;
+        padding: 0.9rem 1.05rem;
+    }
+    .st-key-chat_welcome {
+        background: linear-gradient(135deg, #ffffff 0%, #effaf7 100%);
+        border-color: rgba(15, 118, 110, 0.18);
+        border-radius: 18px;
+    }
+    @media (max-width: 768px) {
+        .block-container {
+            padding-left: 0.75rem;
+            padding-right: 0.75rem;
+        }
+        [data-testid="stChatMessage"] {
+            border-radius: 14px;
+            padding: 0.75rem 0.85rem;
+        }
+    }
 </style>
 """
 st.markdown(_CSS, unsafe_allow_html=True)
@@ -80,6 +104,11 @@ for key, default in (
     ("auth_view", "login"),
     ("auth_notice", None),
     ("nav", "agent"),
+    ("conversation_id", None),
+    ("pending_prompt", None),
+    ("retry_prompt", None),
+    ("conversation_notice", None),
+    ("conversation_error", None),
 ):
     st.session_state.setdefault(key, default)
 
@@ -88,6 +117,11 @@ def _clear_auth_state() -> None:
     st.session_state.pop("auth_token", None)
     st.session_state.pop("auth_user", None)
     st.session_state.pop("last_agent_result", None)
+    st.session_state["conversation_id"] = None
+    st.session_state.pop("pending_prompt", None)
+    st.session_state.pop("retry_prompt", None)
+    st.session_state.pop("conversation_notice", None)
+    st.session_state.pop("conversation_error", None)
 
 
 def _handle_auth_success(data: dict) -> None:
@@ -95,6 +129,8 @@ def _handle_auth_success(data: dict) -> None:
     st.session_state["auth_token"] = data.get("access_token")
     st.session_state["auth_user"] = user
     st.session_state["nav"] = "agent"
+    st.session_state["conversation_id"] = None
+    st.session_state.pop("suggestion_choice", None)
     st.session_state["auth_notice"] = (
         f"Connexion réussie. Bienvenue {user.get('first_name', '')} !"
     )
@@ -204,6 +240,9 @@ with st.sidebar:
         label_visibility="collapsed",
     )
     st.divider()
+    if nav == "agent":
+        render_conversation_sidebar(token, _expire_session)
+        st.divider()
     if st.button("Se déconnecter", width="stretch"):
         _logout()
 

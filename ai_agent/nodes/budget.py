@@ -4,6 +4,7 @@ from typing import Any
 
 from langchain_core.runnables import RunnableConfig
 
+from ai_agent.context import format_history_context
 from ai_agent.nodes.helpers import get_llm_from_config, invoke_llm_text
 from ai_agent.state import AgentState
 
@@ -76,7 +77,8 @@ def budget_node(
         f"Durée: {days} jour(s)\n"
         f"Budget mentionné: {budget if budget is not None else 'non précisé'} {currency}\n"
         f"Contraintes: {', '.join(constraints) if constraints else 'aucune'}\n"
-        f"Demande: {state.get('query')}"
+        f"Demande: {state.get('query')}\n"
+        f"Historique récent:\n{format_history_context(state.get('history'))}"
     )
     response = invoke_llm_text(
         llm,
