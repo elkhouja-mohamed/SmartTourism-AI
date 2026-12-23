@@ -8,10 +8,12 @@ from urllib.parse import urlparse
 
 import streamlit as st
 
+from frontend.components.icons import lucide_icon
+
 _SLOT_LABELS = {
-    "restaurant": ("Restauration", ":material/restaurant:"),
-    "accommodation": ("Hébergement", ":material/hotel:"),
-    "activity": ("Activité", ":material/local_activity:"),
+    "restaurant": ("Restauration", "utensils"),
+    "accommodation": ("Hébergement", "bed-double"),
+    "activity": ("Activité", "ticket"),
 }
 
 
@@ -113,18 +115,19 @@ def _day_card_html(item: dict[str, Any], index: int) -> str:
             '<div class="itinerary-free">Temps libre et découvertes personnelles.</div>'
         )
 
-    slots: list[tuple[str, dict[str, Any]]] = []
-    for key, (label, _icon) in _SLOT_LABELS.items():
+    slots: list[tuple[str, str, dict[str, Any]]] = []
+    for key, (label, icon_name) in _SLOT_LABELS.items():
         place = item.get(key)
         if isinstance(place, dict):
-            slots.append((label, place))
+            slots.append((label, icon_name, place))
     slots_html = ""
     if slots:
         slot_cards = "".join(
             '<div class="itinerary-slot">'
-            f'<div class="itinerary-slot-label">{escape(label)}</div>'
+            '<div class="itinerary-slot-label">'
+            f'{lucide_icon(icon_name, size=14)} {escape(label)}</div>'
             f"{_place_card_html(place)}</div>"
-            for label, place in slots
+            for label, icon_name, place in slots
         )
         slots_html = f'<div class="itinerary-slots">{slot_cards}</div>'
 
@@ -187,6 +190,7 @@ def render_itinerary(
     program: dict[str, Any] | None,
     *,
     show_sources: bool = True,
+    source_key: str = "itinerary_sources",
 ) -> None:
     """Affiche le programme sous forme de cartes jour par jour."""
     if not isinstance(program, dict) or not program.get("items"):
@@ -237,7 +241,7 @@ def render_itinerary(
         if sources:
             with st.expander(
                 f"Sources consultées ({len(sources)})",
-                icon=":material/link:",
+                key=source_key,
             ):
                 for source in sources:
                     url = _safe_url(source.get("url"))

@@ -49,6 +49,7 @@ def render_budget_summary(
     *,
     fallback_currency: str = "MAD",
     show_breakdown: bool = True,
+    detail_key: str = "budget_detail",
 ) -> None:
     """Affiche le coût, le budget restant et la ventilation par catégorie."""
     if not isinstance(report, dict) or not report:
@@ -154,8 +155,11 @@ def render_budget_summary(
                 <div style="margin-bottom:0.55rem">
                   <div style="display:flex;justify-content:space-between;
                               font-size:0.9rem;color:#0f3d3e">
-                    <span><span style="color:{color};font-weight:700">●</span>
-                    {label}</span>
+                    <span style="display:inline-flex;align-items:center;gap:0.4rem">
+                      <span style="display:inline-block;width:0.55rem;height:0.55rem;
+                                   border-radius:50%;background:{color}"></span>
+                      {label}
+                    </span>
                     <span>{_format_amount(value, currency)} · {share_pct}%</span>
                   </div>
                   <div style="height:8px;background:#e2e8f0;border-radius:999px;
@@ -184,7 +188,7 @@ def render_budget_summary(
     if not show_breakdown:
         return
 
-    with st.expander("Détail du rapport budgétaire", icon=":material/receipt_long:"):
+    with st.expander("Détail du rapport budgétaire", key=detail_key):
         known_items = report.get("known_items") or []
         if known_items:
             st.markdown("**Prix explicitement trouvés**")

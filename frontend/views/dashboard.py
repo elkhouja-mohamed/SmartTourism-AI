@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from html import escape
 from typing import Any
 
 import streamlit as st
 
 from frontend import api_client
 from frontend.components.budget_view import render_budget_summary
+from frontend.components.feedback import render_api_error
+from frontend.components.icons import lucide_icon
 from frontend.components.itinerary import render_itinerary
 from frontend.components.map_view import render_map
 
@@ -46,11 +49,11 @@ def _render_latest_plan(plan: dict[str, Any], on_session_expired: Callable[[], N
         plan.get("budget_report"),
         fallback_currency=str(program.get("currency") or "MAD"),
         show_breakdown=False,
+        detail_key="dashboard_budget_detail",
     )
     conversation_id = plan.get("conversation_id")
     if conversation_id and st.button(
         "Ouvrir la conversation associée",
-        icon=":material/forum:",
         key="dashboard_open_plan_conversation",
     ):
         st.session_state["conversation_id"] = int(conversation_id)
@@ -64,7 +67,11 @@ def render_dashboard(
 ) -> None:
     """Affiche le tableau de bord personnel de l'utilisateur connecté."""
     first_name = str(user.get("first_name") or "")
-    st.markdown(f"## Bonjour {first_name} 👋")
+    st.markdown(
+        f'<h2 class="page-heading">{lucide_icon("user-round", size=24)}'
+        f"<span>Bonjour {escape(first_name)}</span></h2>",
+        unsafe_allow_html=True,
+    )
     st.caption(
         "Votre cockpit de voyage : activités récentes, dernier itinéraire et "
         "accès rapide aux fonctionnalités."
@@ -76,7 +83,9 @@ def render_dashboard(
         if exc.status_code == 401:
             on_session_expired()
             return
-        st.error(f"Impossible de charger le tableau de bord : {exc.message}")
+        render_api_error(
+            exc, prefix="Impossible de charger le tableau de bord : "
+        )
         return
 
     stats = dashboard.get("stats") or {}
@@ -90,28 +99,24 @@ def render_dashboard(
     action_1, action_2, action_3, action_4 = st.columns(4)
     if action_1.button(
         "Planifier un séjour",
-        icon=":material/map:",
         width="stretch",
         key="dashboard_plan_trip",
     ):
         _go_to("planning")
     if action_2.button(
         "Poser une question",
-        icon=":material/chat:",
         width="stretch",
         key="dashboard_ask_agent",
     ):
         _go_to("agent")
     if action_3.button(
         "Consulter le budget",
-        icon=":material/payments:",
         width="stretch",
         key="dashboard_view_budget",
     ):
         _go_to("planning")
     if action_4.button(
         "Mon espace",
-        icon=":material/person:",
         width="stretch",
         key="dashboard_user_space",
     ):
@@ -131,7 +136,6 @@ def render_dashboard(
             if st.button(
                 "Créer mon premier itinéraire",
                 type="primary",
-                icon=":material/route:",
                 key="dashboard_first_plan",
             ):
                 _go_to("planning")
@@ -169,7 +173,6 @@ def render_dashboard(
                 key=f"dashboard_open_conversation_{conversation_id}",
                 width="stretch",
                 help=f"Dernière activité : {updated_at}",
-                icon=":material/forum:",
             ):
                 st.session_state["conversation_id"] = conversation_id
                 _go_to("agent")

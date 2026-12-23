@@ -11,6 +11,8 @@ import streamlit as st
 from frontend import api_client
 from frontend.components.budget_view import render_budget_summary
 from frontend.components.copy_button import copy_button
+from frontend.components.feedback import render_api_error
+from frontend.components.icons import asset_path, lucide_icon
 from frontend.components.itinerary import render_itinerary
 from frontend.components.map_view import render_map
 from frontend.components.response_formatter import render_response_html
@@ -126,7 +128,8 @@ def _render_assistant_header() -> None:
     """Affiche un en-tête discret pour une réponse de l'agent."""
     st.markdown(
         '<div class="agent-response-header">'
-        '<span class="agent-chip agent-chip-brand">Assistant IA</span>'
+        '<span class="agent-chip agent-chip-brand">'
+        f'{lucide_icon("bot", size=12)}Assistant IA</span>'
         "</div>",
         unsafe_allow_html=True,
     )
@@ -229,7 +232,6 @@ def _render_sources_popover(sources: list[dict[str, Any]], *, key: str) -> None:
     """Affiche les sources dans un cadre interactif masqué par défaut."""
     with st.popover(
         f"Sources ({len(sources)})",
-        icon=":material/library_books:",
         key=key,
         width="content",
     ):
@@ -254,7 +256,6 @@ def _render_details_popover(details: dict[str, Any], *, key: str) -> None:
 
     with st.popover(
         "Détails",
-        icon=":material/route:",
         key=key,
         width="content",
     ):
@@ -306,7 +307,10 @@ def _render_structured_extras(details: dict[str, Any], *, key: str) -> None:
         for place in places
     )
     if isinstance(program, dict) or has_geodata:
-        with st.expander("Carte interactive", icon=":material/map:"):
+        with st.expander(
+            "Carte interactive",
+            key=f"chat_map_expander_{key}",
+        ):
             render_map(
                 places if isinstance(places, list) else [],
                 program if isinstance(program, dict) else None,
@@ -314,11 +318,23 @@ def _render_structured_extras(details: dict[str, Any], *, key: str) -> None:
                 height=380,
             )
     if isinstance(program, dict) and program.get("items"):
-        with st.expander("Itinéraire jour par jour", icon=":material/route:"):
-            render_itinerary(program)
+        with st.expander(
+            "Itinéraire jour par jour",
+            key=f"chat_itinerary_expander_{key}",
+        ):
+            render_itinerary(
+                program,
+                source_key=f"chat_itinerary_sources_{key}",
+            )
     if isinstance(budget_report, dict) and budget_report:
-        with st.expander("Budget du séjour", icon=":material/payments:"):
-            render_budget_summary(budget_report)
+        with st.expander(
+            "Budget du séjour",
+            key=f"chat_budget_expander_{key}",
+        ):
+            render_budget_summary(
+                budget_report,
+                detail_key=f"chat_budget_detail_{key}",
+            )
 
 
 def _render_message(message: dict[str, Any], *, index: int = 0) -> None:
@@ -327,11 +343,11 @@ def _render_message(message: dict[str, Any], *, index: int = 0) -> None:
     content = str(message.get("content") or "")
 
     if role == "user":
-        with st.chat_message("user", avatar=":material/person:"):
+        with st.chat_message("user", avatar=asset_path("avatar-user.svg")):
             st.markdown(content)
         return
 
-    with st.chat_message("assistant", avatar=":material/travel_explore:"):
+    with st.chat_message("assistant", avatar=asset_path("avatar-assistant.svg")):
         raw_details = message.get("details")
         details = raw_details if isinstance(raw_details, dict) else {}
         body, inline_sources = _split_inline_sources(content)
@@ -369,7 +385,9 @@ def _render_welcome() -> None:
     """Affiche le message d'accueil et les suggestions de questions."""
     with st.container(border=True, key="chat_welcome"):
         st.markdown(
-            "### :material/travel_explore: Bienvenue dans votre assistant de voyage"
+            f'<h3 class="section-heading">{lucide_icon("bot", size=22)}'
+            "<span>Bienvenue dans votre assistant de voyage</span></h3>",
+            unsafe_allow_html=True,
         )
         st.write(
             "Posez votre question comme dans une conversation : lieux à visiter, "
@@ -406,10 +424,10 @@ def _send_prompt(
     on_session_expired: Callable[[], None],
 ) -> None:
     """Envoie le message à l'agent, affiche l'indicateur de réflexion et gère les erreurs."""
-    with st.chat_message("user", avatar=":material/person:"):
+    with st.chat_message("user", avatar=asset_path("avatar-user.svg")):
         st.markdown(prompt)
 
-    with st.chat_message("assistant", avatar=":material/travel_explore:"):
+    with st.chat_message("assistant", avatar=asset_path("avatar-assistant.svg")):
         created_new = False
         with st.status(
             ":shimmer[L'agent réfléchit…]",
@@ -438,7 +456,9 @@ def _send_prompt(
                         pass
                     st.session_state["conversation_id"] = None
                 status.update(label="Réponse indisponible", state="error")
-                st.error(f"Impossible d'obtenir une réponse : {exc.message}")
+                render_api_error(
+                    exc, prefix="Impossible d'obtenir une réponse : "
+                )
                 st.session_state["retry_prompt"] = prompt
                 return
             except Exception as exc:  # noqa: BLE001 - message lisible pour l'utilisateur
@@ -479,7 +499,6 @@ def _render_retry_button() -> None:
 
     st.button(
         "Réessayer",
-        icon=":material/refresh:",
         key="retry_message_button",
         on_click=_retry,
     )
@@ -507,7 +526,7 @@ def render_agent_chat(
                     "Cette conversation n'existe plus."
                 )
                 st.rerun()
-            st.error(exc.message)
+            render_api_error(exc)
             return
         messages = list((conversation or {}).get("messages") or [])
 
@@ -517,9 +536,17 @@ def render_agent_chat(
 
     if conversation:
         title = str(conversation.get("title") or "Conversation")
-        st.markdown(f"### {title}")
+        st.markdown(
+            f'<h3 class="section-heading">{lucide_icon("message-square-text", size=20)}'
+            f"<span>{escape(title)}</span></h3>",
+            unsafe_allow_html=True,
+        )
     else:
-        st.markdown("## Assistant de voyage")
+        st.markdown(
+            f'<h2 class="page-heading">{lucide_icon("message-circle", size=24)}'
+            "<span>Assistant de voyage</span></h2>",
+            unsafe_allow_html=True,
+        )
 
     pending_prompt = st.session_state.pop("pending_prompt", None)
     if messages:

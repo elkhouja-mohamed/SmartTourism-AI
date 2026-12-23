@@ -5,6 +5,7 @@ from collections.abc import Callable
 import streamlit as st
 
 from frontend import api_client
+from frontend.components.feedback import render_api_error, render_error_message
 
 
 def _start_new_conversation() -> None:
@@ -52,7 +53,6 @@ def render_conversation_sidebar(
     """Affiche le bouton de création et la liste des conversations récentes."""
     st.button(
         "Nouvelle conversation",
-        icon=":material/edit_square:",
         width="stretch",
         key="new_conversation_button",
         on_click=_start_new_conversation,
@@ -64,12 +64,12 @@ def render_conversation_sidebar(
         if exc.status_code == 401:
             on_session_expired()
             return
-        st.error(exc.message)
+        render_api_error(exc)
         return
 
     error = st.session_state.pop("conversation_error", None)
     if error:
-        st.error(error)
+        render_error_message(error)
 
     st.caption("Conversations récentes")
     if not conversations:
@@ -99,7 +99,6 @@ def render_conversation_sidebar(
             )
             delete_col.button(
                 "",
-                icon=":material/delete:",
                 width="stretch",
                 key=f"delete_conversation_{conversation_id}",
                 help="Supprimer cette conversation",

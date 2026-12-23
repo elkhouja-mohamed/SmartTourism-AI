@@ -10,6 +10,8 @@ import streamlit as st
 
 from frontend import api_client
 from frontend.components.budget_view import render_budget_summary
+from frontend.components.feedback import render_api_error
+from frontend.components.icons import lucide_icon
 from frontend.components.itinerary import render_itinerary
 from frontend.components.map_view import render_map
 from frontend.components.response_formatter import render_response_html
@@ -69,9 +71,9 @@ def normalize_plan(data: dict[str, Any] | None) -> dict[str, Any] | None:
 def _render_planning_hero() -> None:
     """Affiche le bandeau d'introduction de la page de planification."""
     st.markdown(
-        """
+        f"""
         <div class="planning-hero">
-          <div class="planning-hero-badge">🧭</div>
+          <div class="planning-hero-badge">{lucide_icon("compass", size=26)}</div>
           <div class="planning-hero-text">
             <h2 class="planning-hero-title">Planification de voyage</h2>
             <p class="planning-hero-subtitle">
@@ -181,7 +183,6 @@ def _render_plan_header(plan: dict[str, Any], program: dict[str, Any]) -> None:
         conversation_id = plan.get("conversation_id")
         if conversation_id and st.button(
             "Continuer dans l'assistant",
-            icon=":material/forum:",
             key="planning_continue_chat",
             width="stretch",
         ):
@@ -199,7 +200,7 @@ def _render_plan(plan: dict[str, Any]) -> None:
     )
 
     with tab_itinerary:
-        render_itinerary(program)
+        render_itinerary(program, source_key="planning_itinerary_sources")
 
     with tab_map:
         render_map(
@@ -213,6 +214,7 @@ def _render_plan(plan: dict[str, Any]) -> None:
         render_budget_summary(
             plan.get("budget_report"),
             fallback_currency=str(program.get("currency") or "MAD"),
+            detail_key="planning_budget_detail",
         )
         alternatives = plan.get("budget_alternatives") or {}
         if isinstance(alternatives, dict) and alternatives.get("needed"):
@@ -230,7 +232,8 @@ def _render_plan(plan: dict[str, Any]) -> None:
                     if str(description).strip():
                         st.markdown(
                             '<div class="planning-alternative">'
-                            f"💡 {escape(str(description))}</div>",
+                            f'{lucide_icon("lightbulb", size=16)}'
+                            f"<span>{escape(str(description))}</span></div>",
                             unsafe_allow_html=True,
                         )
 
@@ -337,7 +340,7 @@ def _render_planning_form() -> tuple[
         submitted = st.form_submit_button(
             "Générer mon itinéraire",
             type="primary",
-            icon=":material/route:",
+            key="planning_submit",
             width="stretch",
         )
     return (
@@ -398,7 +401,9 @@ def render_trip_planning(
                     if exc.status_code == 401:
                         on_session_expired()
                         return
-                    st.error(f"Planification impossible : {exc.message}")
+                    render_api_error(
+                        exc, prefix="Planification impossible : "
+                    )
                 else:
                     normalized = normalize_plan(result)
                     if normalized is None:

@@ -9,6 +9,8 @@ import streamlit as st
 
 from frontend import api_client
 from frontend.components.budget_view import render_budget_summary
+from frontend.components.feedback import render_api_error
+from frontend.components.icons import lucide_icon
 from frontend.views.trip_planning import CURRENCIES, normalize_plan
 
 
@@ -25,7 +27,9 @@ def _load_latest_plan(
         if exc.status_code == 401:
             on_session_expired()
             return None
-        st.error(f"Impossible de charger le dernier itinéraire : {exc.message}")
+        render_api_error(
+            exc, prefix="Impossible de charger le dernier itinéraire : "
+        )
         return None
     normalized = normalize_plan(latest)
     if normalized is not None:
@@ -39,7 +43,11 @@ def render_budget_page(
     on_session_expired: Callable[[], None],
 ) -> None:
     """Affiche le budget du dernier séjour et permet une estimation rapide."""
-    st.markdown("## Budget de voyage")
+    st.markdown(
+        f'<h2 class="page-heading">{lucide_icon("wallet", size=24)}'
+        "<span>Budget de voyage</span></h2>",
+        unsafe_allow_html=True,
+    )
     st.caption(
         "Consultez le coût estimé, la ventilation par catégorie et le budget "
         "restant de votre dernier itinéraire."
@@ -53,11 +61,11 @@ def render_budget_page(
         render_budget_summary(
             plan.get("budget_report"),
             fallback_currency=str(program.get("currency") or "MAD"),
+            detail_key="budget_detail_latest",
         )
         conversation_id = plan.get("conversation_id")
         if conversation_id and st.button(
             "Ouvrir l'itinéraire complet",
-            icon=":material/map:",
             key="budget_open_planning",
         ):
             st.session_state["conversation_id"] = int(conversation_id)
@@ -107,7 +115,7 @@ def render_budget_page(
         submitted = st.form_submit_button(
             "Estimer le budget",
             type="primary",
-            icon=":material/payments:",
+            key="budget_estimate_submit",
             width="stretch",
         )
 
@@ -129,7 +137,7 @@ def render_budget_page(
                     if exc.status_code == 401:
                         on_session_expired()
                         return
-                    st.error(f"Estimation impossible : {exc.message}")
+                    render_api_error(exc, prefix="Estimation impossible : ")
                 else:
                     agent = result.get("agent") or {}
                     report = result.get("budget_report") or agent.get(
@@ -155,6 +163,7 @@ def render_budget_page(
             render_budget_summary(
                 report,
                 fallback_currency=str(estimate.get("currency") or "MAD"),
+                detail_key="budget_detail_estimate",
             )
         response = str(estimate.get("response") or "").strip()
         if response:

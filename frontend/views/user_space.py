@@ -1,19 +1,22 @@
 """Espace personnel : profil, statistiques et historique des interactions."""
 
 from collections.abc import Callable
+from html import escape
 
 import streamlit as st
 
 from frontend import api_client
+from frontend.components.feedback import render_api_error
+from frontend.components.icons import lucide_icon
 
 _ACTIVITY_LABELS = {
-    "trip_planning": "🗺️ Planification de séjour",
-    "tourism_search": "📍 Recherche de lieux",
-    "restaurants": "🍽️ Restaurants",
-    "accommodations": "🏨 Hébergements",
-    "activities": "🎟️ Activités",
-    "budget": "💰 Budget",
-    "general": "💬 Échange général",
+    "trip_planning": "Planification de séjour",
+    "tourism_search": "Recherche de lieux",
+    "restaurants": "Restaurants",
+    "accommodations": "Hébergements",
+    "activities": "Activités",
+    "budget": "Budget",
+    "general": "Échange général",
 }
 
 
@@ -23,7 +26,10 @@ def _render_profile_forms(
     on_session_expired: Callable[[], None],
 ) -> None:
     """Formulaires de mise à jour du profil et du mot de passe."""
-    with st.expander("Modifier mes informations personnelles", icon=":material/edit:"):
+    with st.expander(
+        "Modifier mes informations personnelles",
+        key="profile_edit_expander",
+    ):
         with st.form("profile_update_form"):
             col_1, col_2 = st.columns(2)
             first_name = col_1.text_input(
@@ -44,6 +50,7 @@ def _render_profile_forms(
             submitted = st.form_submit_button(
                 "Enregistrer le profil",
                 type="primary",
+                key="profile_update_submit",
             )
         if submitted:
             if not first_name.strip() or not last_name.strip() or not email.strip():
@@ -60,13 +67,13 @@ def _render_profile_forms(
                     if exc.status_code == 401:
                         on_session_expired()
                         return
-                    st.error(exc.message)
+                    render_api_error(exc)
                 else:
                     st.session_state["auth_user"] = result.get("user") or user
                     st.success(result.get("message") or "Profil mis à jour.")
                     st.rerun()
 
-    with st.expander("Changer mon mot de passe", icon=":material/lock:"):
+    with st.expander("Changer mon mot de passe", key="password_change_expander"):
         with st.form("password_change_form"):
             current_password = st.text_input(
                 "Mot de passe actuel",
@@ -84,7 +91,10 @@ def _render_profile_forms(
                 type="password",
                 autocomplete="new-password",
             )
-            submitted = st.form_submit_button("Mettre à jour le mot de passe")
+            submitted = st.form_submit_button(
+                "Mettre à jour le mot de passe",
+                key="password_change_submit",
+            )
         if submitted:
             if len(new_password) < 8:
                 st.warning("Le nouveau mot de passe doit contenir au moins 8 caractères.")
@@ -103,11 +113,11 @@ def _render_profile_forms(
                         # Un 401 peut signaler un mot de passe actuel incorrect
                         # ou une session expirée : on distingue par le message.
                         if exc.message and "mot de passe" in exc.message.lower():
-                            st.error(exc.message)
+                            render_api_error(exc)
                         else:
                             on_session_expired()
                         return
-                    st.error(exc.message)
+                    render_api_error(exc)
                 else:
                     st.success(result.get("message") or "Mot de passe mis à jour.")
                     st.rerun()
@@ -123,7 +133,11 @@ def render_user_space(
     last_name = user.get("last_name", "")
     email = user.get("email", "")
 
-    st.markdown(f"## Bonjour {first_name} 👋")
+    st.markdown(
+        f'<h2 class="page-heading">{lucide_icon("user-round", size=24)}'
+        f"<span>Bonjour {escape(str(first_name))}</span></h2>",
+        unsafe_allow_html=True,
+    )
     st.caption("Retrouvez ici votre profil et toutes vos conversations avec l'agent.")
 
     with st.container(border=True):
@@ -144,7 +158,7 @@ def render_user_space(
         if exc.status_code == 401:
             on_session_expired()
             return
-        st.error(exc.message)
+        render_api_error(exc)
         return
 
     trips = [item for item in history if item.get("activity_type") == "trip_planning"]
@@ -195,8 +209,14 @@ def render_user_space(
         destination = item.get("destination")
         created_at = str(item.get("created_at", "")).replace("T", " ")[:16]
         title = f"{label} — {destination}" if destination else label
+        icon_activity = (
+            activity_type if activity_type in _ACTIVITY_LABELS else "general"
+        )
 
-        with st.expander(f"{title} · {created_at}"):
+        with st.expander(
+            f"{title} · {created_at}",
+            key=f"history_item_{icon_activity}_{item.get('id')}",
+        ):
             st.markdown("**Votre demande**")
             st.write(item.get("request", ""))
             st.markdown("**Réponse de l'agent**")
@@ -212,6 +232,6 @@ def render_user_space(
                     if exc.status_code == 401:
                         on_session_expired()
                         return
-                    st.error(exc.message)
+                    render_api_error(exc)
                 else:
                     st.rerun()

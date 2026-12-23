@@ -1,6 +1,9 @@
 """Application Streamlit Smart Tourism AI avec authentification."""
 
+import base64
 import sys
+from functools import lru_cache
+from html import escape
 from pathlib import Path
 
 import streamlit as st
@@ -11,6 +14,8 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from frontend import api_client
+from frontend.components.feedback import render_api_error
+from frontend.components.icons import asset_path, lucide_icon, lucide_widget_css
 from frontend.views.agent_chat import render_agent_chat
 from frontend.views.conversation_sidebar import render_conversation_sidebar
 from frontend.views.dashboard import render_dashboard
@@ -21,7 +26,7 @@ from frontend.views.user_space import render_user_space
 
 st.set_page_config(
     page_title="Smart Tourism AI",
-    page_icon="🌍",
+    page_icon=asset_path("favicon.svg"),
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -31,8 +36,39 @@ _CSS = """
     .stApp {
         background: linear-gradient(135deg, #f4fbfa 0%, #eef4ff 100%);
     }
+    /* Icônes Lucide intégrées au contenu */
+    .lucide {
+        display: inline-block;
+        flex: 0 0 auto;
+        vertical-align: -0.18em;
+    }
+    .page-heading {
+        display: flex;
+        align-items: center;
+        gap: 0.55rem;
+        margin: 0 0 0.25rem !important;
+        padding: 0 !important;
+        line-height: 1.25;
+    }
+    .page-heading .lucide {
+        color: #0f766e;
+    }
+    .section-heading {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+    }
+    .section-heading .lucide {
+        color: #0f766e;
+    }
+    /* Barre latérale */
     [data-testid="stSidebar"] {
-        background: linear-gradient(180deg, #0b3b3c 0%, #0f5132 100%);
+        max-width: min(280px, 90vw) !important;
+        background:
+            radial-gradient(circle at 12% 0%, rgba(20, 184, 166, 0.22), transparent 42%),
+            radial-gradient(circle at 100% 100%, rgba(14, 165, 233, 0.14), transparent 42%),
+            linear-gradient(180deg, #082f33 0%, #0b3b3c 48%, #0c4a43 100%);
+        border-right: 1px solid rgba(255, 255, 255, 0.08);
     }
     [data-testid="stSidebar"] h1,
     [data-testid="stSidebar"] h2,
@@ -43,15 +79,288 @@ _CSS = """
     [data-testid="stSidebar"] div[data-testid="stCaptionContainer"] {
         color: #f1f5f9 !important;
     }
-    [data-testid="stSidebar"] .stButton > button {
-        background: rgba(255, 255, 255, 0.10);
-        border: 1px solid rgba(255, 255, 255, 0.35);
+    [data-testid="stSidebar"] hr {
+        margin: 0.95rem 0 !important;
+        border: none !important;
+        border-top: 1px solid rgba(255, 255, 255, 0.12) !important;
+    }
+    /* Marque et utilisateur */
+    [data-testid="stSidebar"] .sidebar-brand {
+        display: flex;
+        align-items: center;
+        gap: 0.8rem;
+        padding: 0.82rem;
+        margin-bottom: 0.7rem;
+        border-radius: 16px;
+        background: linear-gradient(
+            135deg,
+            rgba(255, 255, 255, 0.11),
+            rgba(255, 255, 255, 0.04)
+        );
+        border: 1px solid rgba(255, 255, 255, 0.13);
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+    }
+    [data-testid="stSidebar"] .sidebar-brand-mark {
+        flex: 0 0 auto;
+        width: 2.65rem;
+        height: 2.65rem;
+        border-radius: 14px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: linear-gradient(135deg, #14b8a6 0%, #0ea5e9 100%);
+        box-shadow:
+            0 8px 20px rgba(14, 165, 233, 0.32),
+            inset 0 1px 0 rgba(255, 255, 255, 0.32);
+    }
+    [data-testid="stSidebar"] .sidebar-brand-mark svg {
+        width: 1.45rem;
+        height: 1.45rem;
         color: #ffffff;
-        border-radius: 10px;
+    }
+    [data-testid="stSidebar"] .sidebar-brand-title {
+        color: #ffffff !important;
+        font-size: 1.02rem;
+        font-weight: 750;
+        line-height: 1.2;
+        letter-spacing: -0.01em;
+    }
+    [data-testid="stSidebar"] .sidebar-brand-subtitle {
+        margin-top: 0.15rem;
+        color: rgba(204, 251, 241, 0.78) !important;
+        font-size: 0.65rem;
+        font-weight: 700;
+        letter-spacing: 0.13em;
+        text-transform: uppercase;
+    }
+    [data-testid="stSidebar"] .sidebar-user {
+        display: flex;
+        align-items: center;
+        gap: 0.7rem;
+        padding: 0.68rem 0.75rem;
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.10);
+    }
+    [data-testid="stSidebar"] .sidebar-avatar {
+        flex: 0 0 auto;
+        width: 2.35rem;
+        height: 2.35rem;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: linear-gradient(
+            135deg,
+            rgba(94, 234, 212, 0.28),
+            rgba(56, 189, 248, 0.22)
+        );
+        border: 1px solid rgba(94, 234, 212, 0.42);
+        color: #ccfbf1 !important;
+        font-size: 0.78rem;
+        font-weight: 750;
+        letter-spacing: 0.03em;
+    }
+    [data-testid="stSidebar"] .sidebar-user-info {
+        min-width: 0;
+        flex: 1;
+    }
+    [data-testid="stSidebar"] .sidebar-user-name {
+        color: #f8fafc !important;
+        font-size: 0.86rem;
+        font-weight: 700;
+        line-height: 1.25;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    [data-testid="stSidebar"] .sidebar-user-email {
+        margin-top: 0.08rem;
+        color: rgba(203, 213, 225, 0.75) !important;
+        font-size: 0.71rem;
+        line-height: 1.3;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    /* Navigation */
+    [data-testid="stSidebar"] .sidebar-section-label {
+        margin: 0.95rem 0 0.55rem;
+        padding: 0 0.4rem;
+        color: rgba(153, 246, 228, 0.78) !important;
+        font-size: 0.65rem;
+        font-weight: 700;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+    }
+    [data-testid="stSidebar"] [data-testid="stRadio"] {
+        margin-bottom: 0.1rem;
+    }
+    [data-testid="stSidebar"] [data-testid="stRadioGroup"] {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch !important;
+        gap: 0.4rem !important;
+        width: 100%;
+        padding: 0.35rem;
+        border-radius: 16px;
+        background: rgba(3, 15, 28, 0.18);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+    }
+    [data-testid="stSidebar"] [data-testid="stRadioOption"] {
+        position: relative;
+        display: flex;
+        align-items: center;
+        width: 100%;
+        box-sizing: border-box;
+        padding: 0.76rem 0.9rem 0.76rem 2.95rem !important;
+        margin: 0 !important;
+        border-radius: 12px !important;
+        background: rgba(255, 255, 255, 0.045);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        cursor: pointer;
+        overflow: hidden;
+        transition:
+            background 0.2s ease,
+            border-color 0.2s ease,
+            transform 0.2s ease,
+            box-shadow 0.2s ease;
+    }
+    [data-testid="stSidebar"] [data-testid="stRadioOption"] > div {
+        width: 100%;
+    }
+    /* Masque la puce radio native pour afficher nos icônes */
+    [data-testid="stSidebar"] [data-testid="stRadioOption"] > div > div:nth-child(1) {
+        display: none !important;
+    }
+    [data-testid="stSidebar"] [data-testid="stRadioOption"] p {
+        margin: 0 !important;
+        color: #dbe7ea !important;
+        font-size: 0.89rem !important;
+        font-weight: 600 !important;
+        line-height: 1.3;
+        white-space: nowrap;
+        transition: color 0.2s ease, letter-spacing 0.2s ease;
+    }
+    [data-testid="stSidebar"] [data-testid="stRadioOption"]::before {
+        content: "";
+        position: absolute;
+        left: 1rem;
+        top: 50%;
+        width: 1.18rem;
+        height: 1.18rem;
+        transform: translateY(-50%);
+        background-color: #a9c0c4;
+        -webkit-mask-image: var(--nav-icon);
+        mask-image: var(--nav-icon);
+        -webkit-mask-repeat: no-repeat;
+        mask-repeat: no-repeat;
+        -webkit-mask-position: center;
+        mask-position: center;
+        -webkit-mask-size: contain;
+        mask-size: contain;
+        transition:
+            background-color 0.2s ease,
+            transform 0.2s ease;
+        pointer-events: none;
+    }
+    [data-testid="stSidebar"] [data-testid="stRadioGroup"] > div:nth-child(1) [data-testid="stRadioOption"] {
+        --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='7' height='9' x='3' y='3' rx='1.5'/%3E%3Crect width='7' height='5' x='14' y='3' rx='1.5'/%3E%3Crect width='7' height='9' x='14' y='12' rx='1.5'/%3E%3Crect width='7' height='5' x='3' y='16' rx='1.5'/%3E%3C/svg%3E");
+    }
+    [data-testid="stSidebar"] [data-testid="stRadioGroup"] > div:nth-child(2) [data-testid="stRadioOption"] {
+        --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 8V4H8'/%3E%3Crect width='16' height='12' x='4' y='8' rx='2'/%3E%3Cpath d='M2 14h2M20 14h2M15 13v2M9 13v2'/%3E%3C/svg%3E");
+    }
+    [data-testid="stSidebar"] [data-testid="stRadioGroup"] > div:nth-child(3) [data-testid="stRadioOption"] {
+        --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='6' cy='19' r='3'/%3E%3Cpath d='M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15'/%3E%3Ccircle cx='18' cy='5' r='3'/%3E%3C/svg%3E");
+    }
+    [data-testid="stSidebar"] [data-testid="stRadioGroup"] > div:nth-child(4) [data-testid="stRadioOption"] {
+        --nav-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Ccircle cx='12' cy='10' r='3'/%3E%3Cpath d='M7 20.7a6.5 6.5 0 0 1 10 0'/%3E%3C/svg%3E");
+    }
+    [data-testid="stSidebar"] [data-testid="stRadioOption"]:hover {
+        background: rgba(255, 255, 255, 0.115);
+        border-color: rgba(94, 234, 212, 0.30);
+        transform: translateX(2px);
+        box-shadow: 0 6px 16px rgba(0, 0, 0, 0.16);
+    }
+    [data-testid="stSidebar"] [data-testid="stRadioOption"]:hover::before {
+        background-color: #ffffff;
+        transform: translateY(-50%) scale(1.08);
+    }
+    [data-testid="stSidebar"] [data-testid="stRadioOption"]:hover p {
+        color: #ffffff !important;
+    }
+    [data-testid="stSidebar"] [data-testid="stRadioOption"][data-focus-visible] {
+        outline: 2px solid rgba(94, 234, 212, 0.75);
+        outline-offset: 2px;
+    }
+    [data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"] {
+        background: linear-gradient(
+            135deg,
+            rgba(20, 184, 166, 0.36) 0%,
+            rgba(14, 165, 233, 0.24) 100%
+        );
+        border-color: rgba(94, 234, 212, 0.62);
+        box-shadow:
+            0 8px 20px rgba(0, 0, 0, 0.22),
+            0 0 18px rgba(45, 212, 191, 0.10),
+            inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    }
+    [data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"]::before {
+        background-color: #5eead4;
+        transform: translateY(-50%) scale(1.05);
+    }
+    [data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"]::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 20%;
+        bottom: 20%;
+        width: 3px;
+        border-radius: 0 4px 4px 0;
+        background: linear-gradient(180deg, #5eead4 0%, #38bdf8 100%);
+        box-shadow: 0 0 10px rgba(94, 234, 212, 0.75);
+    }
+    [data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"] p {
+        color: #ffffff !important;
+        font-weight: 700 !important;
+        letter-spacing: 0.005em;
+    }
+    /* Boutons de la barre latérale */
+    [data-testid="stSidebar"] .stButton > button {
+        min-height: 2.5rem;
+        border-radius: 11px !important;
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        color: #f1f5f9;
+        font-weight: 600;
+        transition:
+            background 0.18s ease,
+            border-color 0.18s ease,
+            color 0.18s ease,
+            transform 0.18s ease,
+            box-shadow 0.18s ease;
     }
     [data-testid="stSidebar"] .stButton > button:hover {
-        background: rgba(255, 255, 255, 0.20);
-        border-color: #ffffff;
+        background: rgba(255, 255, 255, 0.13);
+        border-color: rgba(94, 234, 212, 0.35);
+        color: #ffffff;
+        transform: translateY(-1px);
+    }
+    [data-testid="stSidebar"] .st-key-sidebar_logout .stButton > button {
+        background: rgba(248, 113, 113, 0.10) !important;
+        border-color: rgba(248, 113, 113, 0.26) !important;
+        color: #fecaca !important;
+    }
+    [data-testid="stSidebar"] .st-key-sidebar_logout .stButton > button:hover {
+        background: rgba(248, 113, 113, 0.20) !important;
+        border-color: rgba(248, 113, 113, 0.50) !important;
+        color: #ffffff !important;
+    }
+    @media (max-width: 900px) {
+        [data-testid="stSidebar"] .sidebar-brand,
+        [data-testid="stSidebar"] .sidebar-user {
+            padding: 0.65rem;
+        }
     }
     div[data-testid="stForm"] {
         background: #ffffff;
@@ -452,9 +761,13 @@ _CSS = """
         display: flex;
         align-items: center;
         justify-content: center;
-        font-size: 1.6rem;
+        color: #f0fdfa;
         background: rgba(255, 255, 255, 0.16);
         border: 1px solid rgba(255, 255, 255, 0.25);
+    }
+    .planning-hero-badge .lucide {
+        width: 1.55rem;
+        height: 1.55rem;
     }
     .planning-hero-text {
         position: relative;
@@ -605,6 +918,9 @@ _CSS = """
         color: #0f3d3e;
     }
     .planning-alternative {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.5rem;
         margin-bottom: 0.45rem;
         padding: 0.65rem 0.8rem;
         border-radius: 12px;
@@ -613,6 +929,12 @@ _CSS = """
         color: #78350f;
         font-size: 0.86rem;
         line-height: 1.5;
+    }
+    .planning-alternative .lucide {
+        margin-top: 0.15rem;
+        width: 1rem;
+        height: 1rem;
+        color: #b45309;
     }
     /* Onglets */
     .stTabs [data-baseweb="tab-list"] {
@@ -710,6 +1032,16 @@ _CSS = """
         letter-spacing: 0.06em;
         text-transform: uppercase;
         color: #52706e;
+    }
+    .itinerary-slot-label {
+        display: flex;
+        align-items: center;
+        gap: 0.3rem;
+    }
+    .itinerary-slot-label .lucide {
+        width: 0.85rem;
+        height: 0.85rem;
+        color: #0f766e;
     }
     .itinerary-places {
         display: flex;
@@ -828,6 +1160,40 @@ _CSS = """
     [data-testid="stAlert"] {
         border-radius: 12px;
     }
+    [data-testid="stAlertContainer"] {
+        padding: 0.55rem 0.8rem !important;
+    }
+    [data-testid^="stAlertContent"] {
+        font-size: 0.8rem !important;
+        line-height: 1.45 !important;
+    }
+    [data-testid^="stAlertContent"] p,
+    [data-testid^="stAlertContent"] li,
+    [data-testid^="stAlertContent"] span,
+    [data-testid^="stAlertContent"] div,
+    [data-testid="stAlertTitle"] {
+        font-size: 0.8rem !important;
+        line-height: 1.45 !important;
+    }
+    [data-testid="stAlert"] [data-testid="stAlertDynamicIcon"],
+    [data-testid="stAlert"] [data-testid="stAlertDynamicIcon"] svg {
+        width: 1rem !important;
+        height: 1rem !important;
+    }
+    .connection-error {
+        display: flex;
+        align-items: center;
+        margin: 0.35rem 0 0 !important;
+        color: #b42318 !important;
+        font-size: 0.8rem !important;
+        font-weight: 500 !important;
+        line-height: 1.45;
+    }
+    [data-testid="stSidebar"] .connection-error,
+    .st-key-auth_panel .connection-error {
+        justify-content: center;
+        color: #fecaca !important;
+    }
     @media (max-width: 768px) {
         .block-container {
             padding-left: 0.75rem;
@@ -843,7 +1209,10 @@ _CSS = """
         .planning-hero-badge {
             width: 2.6rem;
             height: 2.6rem;
-            font-size: 1.3rem;
+        }
+        .planning-hero-badge .lucide {
+            width: 1.3rem;
+            height: 1.3rem;
         }
         .planning-hero-title {
             font-size: 1.3rem !important;
@@ -855,6 +1224,50 @@ _CSS = """
 </style>
 """
 st.markdown(_CSS, unsafe_allow_html=True)
+
+_WIDGET_ICON_TARGETS: list[tuple[str, str]] = [
+    (".st-key-sidebar_logout button", "log-out"),
+    (".st-key-auth_login_tab button", "log-in"),
+    (".st-key-auth_signup_tab button", "user-plus"),
+    (".st-key-login_submit button", "log-in"),
+    (".st-key-signup_submit button", "user-plus"),
+    (".st-key-new_conversation_button button", "square-pen"),
+    ('[class*="st-key-delete_conversation_"] button', "trash-2"),
+    (".st-key-dashboard_open_plan_conversation button", "message-square-text"),
+    (".st-key-dashboard_plan_trip button", "route"),
+    (".st-key-dashboard_ask_agent button", "message-circle"),
+    (".st-key-dashboard_view_budget button", "wallet"),
+    (".st-key-dashboard_user_space button", "user-round"),
+    (".st-key-dashboard_first_plan button", "route"),
+    ('[class*="st-key-dashboard_open_conversation_"] button', "message-square-text"),
+    (".st-key-planning_continue_chat button", "message-square-text"),
+    (".st-key-planning_submit button", "route"),
+    (".st-key-budget_open_planning button", "map"),
+    (".st-key-budget_estimate_submit button", "wallet"),
+    (".st-key-retry_message_button button", "rotate-ccw"),
+    ('[class*="st-key-sources_"] button[data-testid="stPopoverButton"]', "book-open"),
+    ('[class*="st-key-details_"] button[data-testid="stPopoverButton"]', "route"),
+    (".st-key-profile_edit_expander summary", "square-pen"),
+    (".st-key-password_change_expander summary", "lock"),
+    (".st-key-profile_update_submit button", "square-pen"),
+    (".st-key-password_change_submit button", "lock"),
+    ('[class*="st-key-history_item_trip_planning_"] summary', "map"),
+    ('[class*="st-key-history_item_tourism_search_"] summary', "map-pin"),
+    ('[class*="st-key-history_item_restaurants_"] summary', "utensils"),
+    ('[class*="st-key-history_item_accommodations_"] summary', "bed-double"),
+    ('[class*="st-key-history_item_activities_"] summary', "ticket"),
+    ('[class*="st-key-history_item_budget_"] summary', "wallet"),
+    ('[class*="st-key-history_item_general_"] summary', "message-circle"),
+    ('[class*="st-key-chat_map_expander_"] summary', "map"),
+    ('[class*="st-key-chat_itinerary_expander_"] summary', "route"),
+    ('[class*="st-key-chat_budget_expander_"] summary', "wallet"),
+    ('[class*="st-key-chat_itinerary_sources_"] summary', "link"),
+    ('[class*="st-key-budget_detail_"] summary', "receipt-text"),
+    ('[class*="st-key-dashboard_budget_detail"] summary', "receipt-text"),
+    ('[class*="st-key-planning_budget_detail"] summary', "receipt-text"),
+    ('[class*="st-key-chat_budget_detail_"] summary', "receipt-text"),
+]
+st.markdown(lucide_widget_css(_WIDGET_ICON_TARGETS), unsafe_allow_html=True)
 
 for key, default in (
     ("auth_token", None),
@@ -945,52 +1358,403 @@ if token:
             )
             token = None
         else:
-            st.error(exc.message)
+            render_api_error(exc)
             st.stop()
+
+
+@lru_cache(maxsize=1)
+def _auth_background_uri() -> str:
+    """Retourne l'image de fond de la page de connexion en data URI."""
+    for directory in ("Images", "images"):
+        path = PROJECT_ROOT / directory / "backround_login.jpg"
+        if path.is_file():
+            encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+            return f"url('data:image/jpeg;base64,{encoded}')"
+    return "none"
+
+
+_AUTH_CSS = """
+<style>
+    .stApp {
+        background-image:
+            linear-gradient(
+                105deg,
+                rgba(3, 10, 24, 0.86) 0%,
+                rgba(4, 18, 38, 0.62) 48%,
+                rgba(3, 10, 24, 0.78) 100%
+            ),
+            __AUTH_BG__;
+        background-size: cover;
+        background-position: center;
+        background-repeat: no-repeat;
+        background-attachment: fixed;
+        min-height: 100vh;
+    }
+    [data-testid="stAppViewContainer"] {
+        background: transparent;
+    }
+    [data-testid="stHeader"] {
+        background: transparent;
+    }
+    [data-testid="stToolbar"],
+    [data-testid="stDecoration"],
+    footer {
+        display: none;
+    }
+    .block-container {
+        max-width: 1280px;
+        padding-top: 2.2rem !important;
+        padding-bottom: 2.2rem !important;
+    }
+    .st-key-auth_layout {
+        max-width: 1160px;
+        margin: 0 auto;
+    }
+    /* Panneau de présentation (gauche) */
+    .auth-hero {
+        color: #ffffff;
+        padding: 0.5rem 0;
+        max-width: 580px;
+    }
+    .auth-brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 0.42rem 0.9rem;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.10);
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        backdrop-filter: blur(12px);
+        font-size: 0.74rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #ccfbf1;
+    }
+    .auth-brand .lucide {
+        width: 1rem;
+        height: 1rem;
+        color: #5eead4;
+    }
+    .auth-hero h1 {
+        margin: 1.15rem 0 0.85rem !important;
+        padding: 0 !important;
+        color: #ffffff !important;
+        font-size: clamp(2.35rem, 4vw, 3.65rem) !important;
+        font-weight: 800 !important;
+        line-height: 1.05 !important;
+        letter-spacing: -0.035em;
+        text-shadow: 0 10px 34px rgba(0, 0, 0, 0.38);
+    }
+    .auth-hero h1 span {
+        background: linear-gradient(90deg, #5eead4 0%, #7dd3fc 55%, #fde68a 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+    }
+    .auth-hero-subtitle {
+        margin: 0 0 1.5rem;
+        max-width: 48ch;
+        color: rgba(226, 232, 240, 0.88);
+        font-size: 1.02rem;
+        line-height: 1.7;
+    }
+    .auth-features {
+        display: grid;
+        gap: 0.65rem;
+    }
+    .auth-feature {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        padding: 0.72rem 0.9rem;
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        backdrop-filter: blur(10px);
+    }
+    .auth-feature-icon {
+        flex: 0 0 auto;
+        width: 2.15rem;
+        height: 2.15rem;
+        border-radius: 11px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: linear-gradient(135deg, rgba(20, 184, 166, 0.38), rgba(14, 165, 233, 0.32));
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        color: #ccfbf1;
+    }
+    .auth-feature-icon .lucide {
+        width: 1.15rem;
+        height: 1.15rem;
+    }
+    .auth-feature strong {
+        display: block;
+        margin-bottom: 0.05rem;
+        color: #f8fafc;
+        font-size: 0.86rem;
+        font-weight: 700;
+    }
+    .auth-feature span {
+        color: rgba(203, 213, 225, 0.86);
+        font-size: 0.78rem;
+        line-height: 1.4;
+    }
+    /* Carte vitrée du formulaire (droite) */
+    .st-key-auth_panel {
+        background: rgba(7, 19, 38, 0.68);
+        border: 1px solid rgba(255, 255, 255, 0.17);
+        border-radius: 26px;
+        padding: 1.55rem 1.55rem 1.3rem;
+        box-shadow:
+            0 30px 80px rgba(0, 0, 0, 0.45),
+            inset 0 1px 0 rgba(255, 255, 255, 0.08);
+        backdrop-filter: blur(22px);
+        -webkit-backdrop-filter: blur(22px);
+    }
+    .st-key-auth_panel h2,
+    .st-key-auth_panel h3 {
+        color: #f8fafc !important;
+    }
+    .st-key-auth_panel [data-testid="stCaptionContainer"] p {
+        color: rgba(203, 213, 225, 0.82) !important;
+    }
+    .st-key-auth_panel div[data-testid="stForm"] {
+        background: transparent !important;
+        border: none !important;
+        padding: 0 !important;
+        box-shadow: none !important;
+    }
+    .st-key-auth_panel .stButton > button {
+        min-height: 2.75rem;
+        border-radius: 12px !important;
+        font-weight: 700;
+        transition: all 0.18s ease;
+    }
+    .st-key-auth_panel .stButton > button[kind="secondary"] {
+        background: rgba(255, 255, 255, 0.08) !important;
+        border: 1px solid rgba(255, 255, 255, 0.17) !important;
+        color: #e2e8f0 !important;
+    }
+    .st-key-auth_panel .stButton > button[kind="secondary"]:hover {
+        background: rgba(255, 255, 255, 0.15) !important;
+        border-color: rgba(255, 255, 255, 0.3) !important;
+    }
+    .st-key-auth_panel .stButton > button[kind="primary"],
+    .st-key-auth_panel .stFormSubmitButton > button {
+        background: linear-gradient(135deg, #14b8a6 0%, #0ea5e9 100%) !important;
+        border: none !important;
+        color: #ffffff !important;
+        font-weight: 700;
+        box-shadow: 0 12px 26px rgba(14, 165, 233, 0.30);
+    }
+    .st-key-auth_panel .stButton > button[kind="primary"] {
+        min-height: 2.75rem;
+        border-radius: 12px !important;
+    }
+    .st-key-auth_panel .stFormSubmitButton > button {
+        min-height: 3rem;
+        border-radius: 12px !important;
+    }
+    .st-key-auth_panel .stButton > button[kind="primary"]:hover,
+    .st-key-auth_panel .stFormSubmitButton > button:hover {
+        transform: translateY(-1px);
+        filter: brightness(1.06);
+        box-shadow: 0 16px 32px rgba(14, 165, 233, 0.38);
+    }
+    .auth-form-heading {
+        margin-bottom: 1.1rem;
+    }
+    .auth-form-heading h2 {
+        margin: 0 0 0.3rem !important;
+        padding: 0 !important;
+        color: #f8fafc !important;
+        font-size: 1.45rem !important;
+        font-weight: 750 !important;
+        line-height: 1.25 !important;
+        letter-spacing: -0.02em;
+    }
+    .auth-form-heading p {
+        margin: 0;
+        color: rgba(203, 213, 225, 0.85);
+        font-size: 0.86rem;
+        line-height: 1.5;
+    }
+    .st-key-auth_panel .stTextInput label p {
+        color: #e2e8f0 !important;
+        font-size: 0.82rem !important;
+        font-weight: 600 !important;
+    }
+    .st-key-auth_panel [data-baseweb="input"] {
+        background: rgba(255, 255, 255, 0.08) !important;
+        border: 1px solid rgba(255, 255, 255, 0.18) !important;
+        border-radius: 12px !important;
+        transition: border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+    .st-key-auth_panel [data-baseweb="input"]:focus-within {
+        border-color: #2dd4bf !important;
+        box-shadow: 0 0 0 3px rgba(45, 212, 191, 0.18) !important;
+    }
+    .st-key-auth_panel [data-baseweb="base-input"] {
+        background: transparent !important;
+    }
+    .st-key-auth_panel [data-baseweb="input"] input {
+        background: transparent !important;
+        color: #f8fafc !important;
+        caret-color: #5eead4;
+    }
+    .st-key-auth_panel [data-baseweb="input"] input::placeholder {
+        color: rgba(203, 213, 225, 0.5) !important;
+    }
+    .st-key-auth_panel [data-baseweb="input"] svg {
+        fill: #cbd5e1;
+    }
+    .st-key-auth_panel [data-testid="stAlert"] {
+        background: rgba(255, 255, 255, 0.09) !important;
+        border: 1px solid rgba(255, 255, 255, 0.18) !important;
+        border-radius: 12px !important;
+    }
+    .st-key-auth_panel [data-testid="stAlert"] p,
+    .st-key-auth_panel [data-testid="stAlert"] div,
+    .st-key-auth_panel [data-testid="stAlert"] span {
+        color: #f1f5f9 !important;
+    }
+    .st-key-auth_panel [data-testid="stAlert"]:has([data-testid="stAlertContentError"]) {
+        background: rgba(239, 68, 68, 0.14) !important;
+        border-color: rgba(248, 113, 113, 0.42) !important;
+    }
+    .st-key-auth_panel [data-testid="stAlert"]:has([data-testid="stAlertContentError"]) p,
+    .st-key-auth_panel [data-testid="stAlert"]:has([data-testid="stAlertContentError"]) div,
+    .st-key-auth_panel [data-testid="stAlert"]:has([data-testid="stAlertContentError"]) span,
+    .st-key-auth_panel [data-testid="stAlert"]:has([data-testid="stAlertContentError"]) svg {
+        color: #fca5a5 !important;
+        fill: #fca5a5 !important;
+    }
+    .auth-form-note {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.35rem;
+        margin: 0.85rem 0 0 !important;
+        text-align: center;
+        color: rgba(203, 213, 225, 0.68) !important;
+        font-size: 0.74rem;
+        line-height: 1.5;
+    }
+    .auth-form-note .lucide {
+        width: 0.85rem;
+        height: 0.85rem;
+        color: #5eead4;
+    }
+    @media (max-width: 900px) {
+        .auth-hero {
+            max-width: 100%;
+            text-align: center;
+        }
+        .auth-hero-subtitle {
+            margin-left: auto;
+            margin-right: auto;
+        }
+        .auth-feature {
+            text-align: left;
+        }
+        .st-key-auth_panel {
+            padding: 1.25rem 1.15rem 1.1rem;
+            border-radius: 20px;
+        }
+        .auth-form-heading h2 {
+            font-size: 1.3rem !important;
+        }
+    }
+</style>
+"""
 
 
 def _render_auth_screen() -> None:
     st.markdown(
-        """
-        <div style="text-align: center; padding: 1.2rem 0 0.6rem;">
-            <div style="font-size: 3rem;">🌍</div>
-            <h1 style="margin-bottom: 0.2rem; color: #0f3d3e;">Smart Tourism AI</h1>
-            <p style="color: #476a6a; font-size: 1.05rem;">
-                Votre assistant de voyage intelligent, personnel et sécurisé.
-            </p>
-        </div>
-        """,
+        _AUTH_CSS.replace("__AUTH_BG__", _auth_background_uri()),
         unsafe_allow_html=True,
     )
 
-    notice = st.session_state.pop("auth_notice", None)
-    if notice:
-        st.info(notice)
+    with st.container(key="auth_layout"):
+        hero_col, auth_col = st.columns(
+            [1.15, 0.85],
+            gap="large",
+            vertical_alignment="center",
+        )
+        with hero_col:
+            st.markdown(
+                f"""
+                <div class="auth-hero">
+                  <div class="auth-brand">{lucide_icon("globe")} Smart Tourism AI</div>
+                  <h1>Vos voyages commencent <span>par une belle idée.</span></h1>
+                  <p class="auth-hero-subtitle">
+                    Planifiez un itinéraire sur mesure, explorez les lieux
+                    incontournables et gardez le contrôle de votre budget —
+                    le tout au même endroit.
+                  </p>
+                  <div class="auth-features">
+                    <div class="auth-feature">
+                      <div class="auth-feature-icon">{lucide_icon("compass")}</div>
+                      <div>
+                        <strong>Itinéraires intelligents</strong>
+                        <span>Des programmes jour par jour adaptés à vos envies.</span>
+                      </div>
+                    </div>
+                    <div class="auth-feature">
+                      <div class="auth-feature-icon">{lucide_icon("map")}</div>
+                      <div>
+                        <strong>Cartes interactives</strong>
+                        <span>Visualisez vos étapes, vos trajets et vos points d'intérêt.</span>
+                      </div>
+                    </div>
+                    <div class="auth-feature">
+                      <div class="auth-feature-icon">{lucide_icon("wallet")}</div>
+                      <div>
+                        <strong>Budget maîtrisé</strong>
+                        <span>Estimez vos dépenses et ajustez votre séjour en toute sérénité.</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        with auth_col:
+            with st.container(key="auth_panel"):
+                notice = st.session_state.pop("auth_notice", None)
+                if notice:
+                    st.info(notice)
 
-    _, center, _ = st.columns([1, 1.15, 1])
-    with center:
-        nav_col_1, nav_col_2 = st.columns(2)
-        with nav_col_1:
-            if st.button(
-                "Connexion",
-                type="primary" if st.session_state["auth_view"] == "login" else "secondary",
-                width="stretch",
-            ):
-                st.session_state["auth_view"] = "login"
-                st.rerun()
-        with nav_col_2:
-            if st.button(
-                "Créer un compte",
-                type="primary" if st.session_state["auth_view"] == "signup" else "secondary",
-                width="stretch",
-            ):
-                st.session_state["auth_view"] = "signup"
-                st.rerun()
+                nav_col_1, nav_col_2 = st.columns(2)
+                with nav_col_1:
+                    if st.button(
+                        "Connexion",
+                        type="primary"
+                        if st.session_state["auth_view"] == "login"
+                        else "secondary",
+                        width="stretch",
+                        key="auth_login_tab",
+                    ):
+                        st.session_state["auth_view"] = "login"
+                        st.rerun()
+                with nav_col_2:
+                    if st.button(
+                        "Créer un compte",
+                        type="primary"
+                        if st.session_state["auth_view"] == "signup"
+                        else "secondary",
+                        width="stretch",
+                        key="auth_signup_tab",
+                    ):
+                        st.session_state["auth_view"] = "signup"
+                        st.rerun()
 
-        if st.session_state["auth_view"] == "signup":
-            render_signup(_handle_auth_success)
-        else:
-            render_login(_handle_auth_success)
+                if st.session_state["auth_view"] == "signup":
+                    render_signup(_handle_auth_success)
+                else:
+                    render_login(_handle_auth_success)
 
 
 user = st.session_state.get("auth_user")
@@ -1014,10 +1778,36 @@ elif st.session_state.get("nav") not in _NAV_OPTIONS:
     )
 
 with st.sidebar:
-    st.markdown("## 🌍 Smart Tourism AI")
-    st.markdown(f"**{user.get('first_name', '')} {user.get('last_name', '')}**")
-    st.caption(user.get("email", ""))
-    st.divider()
+    full_name = (
+        f"{user.get('first_name', '')} {user.get('last_name', '')}".strip()
+        or "Voyageur"
+    )
+    user_email = str(user.get("email") or "")
+    initials = "".join(
+        part[0].upper() for part in full_name.split() if part
+    )[:2] or "ST"
+    st.markdown(
+        f"""
+        <div class="sidebar-brand">
+          <div class="sidebar-brand-mark">
+            {lucide_icon("globe")}
+          </div>
+          <div>
+            <div class="sidebar-brand-title">Smart Tourism AI</div>
+            <div class="sidebar-brand-subtitle">Assistant de voyage</div>
+          </div>
+        </div>
+        <div class="sidebar-user">
+          <div class="sidebar-avatar">{escape(initials)}</div>
+          <div class="sidebar-user-info">
+            <div class="sidebar-user-name" title="{escape(full_name)}">{escape(full_name)}</div>
+            <div class="sidebar-user-email" title="{escape(user_email)}">{escape(user_email)}</div>
+          </div>
+        </div>
+        <div class="sidebar-section-label">Navigation</div>
+        """,
+        unsafe_allow_html=True,
+    )
 
     nav = st.radio(
         "Navigation",
@@ -1035,8 +1825,12 @@ with st.sidebar:
     if nav == "agent":
         render_conversation_sidebar(token, _expire_session)
         st.divider()
-    if st.button("Se déconnecter", width="stretch"):
-        _logout()
+    with st.container(key="sidebar_logout"):
+        if st.button(
+            "Se déconnecter",
+            width="stretch",
+        ):
+            _logout()
 
 notice = st.session_state.pop("auth_notice", None)
 if notice:

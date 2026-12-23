@@ -7,14 +7,22 @@ from typing import Any
 import streamlit as st
 
 from frontend import api_client
+from frontend.components.feedback import render_api_error
 
 _EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def render_signup(on_success: Callable[[dict[str, Any]], None]) -> None:
     """Affiche le formulaire d'inscription et crée le compte."""
-    st.markdown("### Créer un compte")
-    st.caption("Quelques secondes suffisent pour préparer vos prochains voyages.")
+    st.markdown(
+        """
+        <div class="auth-form-heading">
+          <h2>Créer votre espace voyage</h2>
+          <p>Quelques secondes suffisent pour préparer vos prochains voyages.</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
     with st.form("signup_form"):
         name_col_1, name_col_2 = st.columns(2)
@@ -51,6 +59,7 @@ def render_signup(on_success: Callable[[dict[str, Any]], None]) -> None:
             "Créer mon compte",
             type="primary",
             width="stretch",
+            key="signup_submit",
         )
 
     if not submitted:
@@ -81,7 +90,7 @@ def render_signup(on_success: Callable[[dict[str, Any]], None]) -> None:
             confirm_password=confirm_password,
         )
     except api_client.ApiError as exc:
-        st.error(exc.message)
+        render_api_error(exc)
         return
 
     on_success(data)
