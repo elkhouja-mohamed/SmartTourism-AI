@@ -284,6 +284,40 @@ def build_map(
 
     folium.LayerControl(collapsed=False).add_to(fmap)
 
+    # Leaflet limite la hauteur du panneau des calques en la fixant au moment
+    # de l'ouverture : dans une iframe Streamlit, la hauteur calculée peut être
+    # trop petite et bloquer le défilement. On laisse le panneau s'adapter à la
+    # carte et défiler nativement (molette + barre de défilement) si besoin.
+    layer_control_style = """
+    <style>
+      .leaflet-control-layers-expanded {
+        max-width: 250px;
+        font-family: system-ui, sans-serif;
+      }
+      .leaflet-control-layers-expanded .leaflet-control-layers-list {
+        height: auto !important;
+        max-height: calc(100vh - 80px) !important;
+        overflow-y: auto !important;
+        overflow-x: hidden !important;
+        overscroll-behavior: contain;
+        padding-right: 6px;
+        scrollbar-width: thin;
+      }
+      .leaflet-control-layers-expanded .leaflet-control-layers-list::-webkit-scrollbar {
+        width: 8px;
+      }
+      .leaflet-control-layers-expanded .leaflet-control-layers-list::-webkit-scrollbar-track {
+        background: #e2e8f0;
+        border-radius: 4px;
+      }
+      .leaflet-control-layers-expanded .leaflet-control-layers-list::-webkit-scrollbar-thumb {
+        background: #94a3b8;
+        border-radius: 4px;
+      }
+    </style>
+    """
+    fmap.get_root().html.add_child(folium.Element(layer_control_style))
+
     legend_rows = "".join(
         f"<div style='display:flex;align-items:center;gap:6px;margin:2px 0'>"
         f"<span style='width:12px;height:12px;border-radius:50%;"
