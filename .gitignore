@@ -9,5 +9,6 @@ data/raw/*
 data/processed/*
 !data/raw/.gitkeep
 !data/processed/.gitkeep
+data/backup/
 .idea/
 .vscode/
