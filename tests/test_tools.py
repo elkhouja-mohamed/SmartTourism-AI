@@ -177,10 +177,10 @@ def test_find_tourism_places_combines_tourism_and_historic(monkeypatch):
 
     monkeypatch.setattr(tourism, "search_places", fake_search)
 
-    places = tourism.find_tourism_places("Ville", limit=5)
+    places = tourism.find_tourism_places("Ville", radius_meters=3000, limit=5)
 
     assert [place.name for place in places] == ["A", "B"]
-    assert categories == ["tourism", "historic"]
+    assert categories == ["tourism", "historic", "leisure"]
 
 
 def test_find_restaurants_returns_empty_without_geocode(monkeypatch):
@@ -232,8 +232,8 @@ def test_search_pois_nominatim_parses_and_filters(monkeypatch):
                     "name": "Monument B",
                     "category": "historic",
                     "type": "monument",
-                    "lat": "31.66",
-                    "lon": "-8.02",
+                    "lat": "31.648",
+                    "lon": "-8.008",
                     "display_name": "Monument B, Marrakech",
                 },
                 {
@@ -327,7 +327,14 @@ def test_find_tourism_places_falls_back_to_nominatim(monkeypatch):
 
     assert [place.name for place in places] == ["Jardin Majorelle"]
     assert "museum" in captured["keywords"]
-    assert captured["allowed_categories"] == {"tourism", "historic"}
+    assert captured["allowed_categories"] == {
+        "tourism",
+        "historic",
+        "leisure",
+        "natural",
+        "waterway",
+        "highway",
+    }
     assert "hotel" in captured["excluded_types"]
 
 

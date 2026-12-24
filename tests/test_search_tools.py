@@ -63,13 +63,15 @@ def test_search_tourist_places_returns_common_json_and_sources(monkeypatch):
 
     monkeypatch.setattr(tourism, "search_places", fake_search)
 
-    result = search_tools.search_tourist_places("Marrakech", limit=3)
+    result = search_tools.search_tourist_places(
+        "Marrakech", limit=3, radius_meters=3000
+    )
 
     assert isinstance(result, ToolResult)
     assert result.tool == "search_tourist_places"
     assert result.status == "ok"
     assert result.count == 2
-    assert categories == ["tourism", "historic"]
+    assert categories == ["tourism", "historic", "leisure"]
     assert [place.name for place in result.results] == [
         "Jardin Majorelle",
         "Koutoubia",
@@ -183,10 +185,11 @@ def test_search_activities_combines_categories_and_prioritizes_interests(monkeyp
         "Marrakech",
         interests=["culture"],
         limit=5,
+        radius_meters=3000,
     )
 
     assert result.status == "ok"
-    assert categories == ["activity", "leisure_activity"]
+    assert categories == ["activity", "leisure_activity", "natural"]
     assert result.count == 3
     assert result.results[0].name == "Musée de la ville"
     assert {place.name for place in result.results} == {
@@ -342,8 +345,8 @@ def test_geocoding_fallback_sets_source_metadata(monkeypatch):
                     "name": "Riad Test",
                     "category": "tourism",
                     "type": "hotel",
-                    "lat": "31.64",
-                    "lon": "-8.00",
+                    "lat": "31.635",
+                    "lon": "-7.992",
                     "display_name": "Riad Test, Marrakech",
                     "osm_type": "node",
                     "osm_id": 99,

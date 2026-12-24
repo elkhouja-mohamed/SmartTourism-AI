@@ -78,7 +78,11 @@ _TOURISM_KEYWORDS = (
 )
 _TOURISM_EXPANDED_KEYWORDS = (
     "attraction",
+    "museum",
+    "monument",
     "viewpoint",
+    "garden",
+    "park",
     "gorges",
     "kasbah",
     "ruins",

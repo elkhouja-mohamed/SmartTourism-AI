@@ -460,11 +460,10 @@ def align_place_with_destination(place: Place, destination: str | None) -> Place
         return place
     updates: dict[str, Any] = {}
     existing_city = clean_text(place.city)
-    if existing_city and normalize_name_key(existing_city) != normalize_name_key(
-        destination_text
+    if (
+        not existing_city
+        or normalize_name_key(existing_city) != normalize_name_key(destination_text)
     ):
-        updates["city"] = destination_text
-    elif not existing_city:
         updates["city"] = destination_text
     address = clean_text(place.address)
     if address and not destination_matches_text(destination_text, address):

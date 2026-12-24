@@ -73,14 +73,19 @@ def test_collect_uses_overpass_categories_and_normalizes(monkeypatch):
 
     dataset = collect_city_dataset("Marrakech", limit=9)
 
-    assert [category for category, _ in calls] == ["tourism", "historic", "leisure"]
+    assert [category for category, _ in calls] == [
+        "tourism",
+        "historic",
+        "leisure",
+        "natural",
+    ]
     assert [place.name for place in dataset.places] == [
         "Jardin Majorelle",
         "Koutoubia",
         "Ménara",
     ]
     assert all(place.city == "Marrakech" for place in dataset.places)
-    assert len(dataset.raw_places) == 4
+    assert len(dataset.raw_places) == 6
 
 
 def test_collect_falls_back_to_nominatim_when_overpass_is_empty(monkeypatch):
@@ -119,7 +124,14 @@ def test_collect_falls_back_to_nominatim_when_overpass_is_empty(monkeypatch):
 
     assert [place.name for place in dataset.places] == ["Musée de Marrakech"]
     assert "museum" in captured["keywords"]
-    assert captured["allowed_categories"] == {"tourism", "historic", "leisure"}
+    assert captured["allowed_categories"] == {
+        "tourism",
+        "historic",
+        "leisure",
+        "natural",
+        "waterway",
+        "highway",
+    }
     assert "hotel" in captured["excluded_types"]
 
 
