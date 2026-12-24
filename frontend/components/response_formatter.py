@@ -293,13 +293,16 @@ def _render_standard_html(text: str) -> str:
 # --- Programmes de séjour au format texte libre ---------------------------------
 
 _STANDALONE_DAY_RE = re.compile(r"^Jour\s+(\d+)\s*$", re.IGNORECASE)
+_MARKDOWN_DAY_HEADING_RE = re.compile(
+    r"^#{1,6}\s*\*{0,4}\s*Jour\s+(\d+)\s*\*{0,4}.*$", re.IGNORECASE
+)
 _SLOT_HEADER_RE = re.compile(r"^\*\*(?P<label>[^*]+?)\*\*\s*:?\s*$")
 _PLAIN_SLOT_RE = re.compile(
-    r"^(?P<label>Hébergement|Hebergement|Activité[^:]*|Restauration|Lieux?|Visites?)\s*:\s*$",
+    r"^(?P<label>Hébergement|Hebergement|Activité[^:]*|Restauration|Lieux?|Visites?(?:\s+et\s+Activités?)?)\s*:\s*$",
     re.IGNORECASE,
 )
 _META_LINE_RE = re.compile(
-    r"^(?P<key>Adresse|GPS|Coordonnées|Coordonnees|Source|Horaires|"
+    r"^(?P<key>Coût du transport|Cout du transport|Adresse|Catégorie|Categorie|GPS|Coordonnées GPS|Coordonnees GPS|Coordonnées|Coordonnees|Source|Horaires|Coût|Cout|"
     r"Téléphone|Telephone|Site|Prix|Cuisine|Description)\s*:\s*(?P<value>.+)$",
     re.IGNORECASE,
 )
@@ -319,7 +322,7 @@ _BUDGET_AMOUNT_RE = re.compile(r"(\d[\d\s.,]*)\s*(MAD|EUR|USD|DH|€|\$)", re.IG
 _BUDGET_PREFIX_RE = re.compile(
     r"^\s*note\s+concernant\s+le\s+budget\s*:?\s*", re.IGNORECASE
 )
-_SLOT_KEYS = ("accommodation", "activity", "restaurant")
+_SLOT_KEYS = ("accommodation", "activity", "restaurant", "transport")
 
 
 def _slot_key_for_label(label: str) -> str:
@@ -329,6 +332,8 @@ def _slot_key_for_label(label: str) -> str:
         return "accommodation"
     if any(token in lowered for token in ("restaur", "repas", "gastronom", "dîner", "diner")):
         return "restaurant"
+    if any(token in lowered for token in ("déplacement", "deplacement", "transport")):
+        return "transport"
     return "activity"
 
 
@@ -381,7 +386,9 @@ def _apply_place_meta(place: dict[str, Any], key: str, value: str) -> None:
     value = value.strip()
     if lowered == "adresse":
         place["address"] = value
-    elif lowered in ("gps", "coordonnées", "coordonnees"):
+    elif lowered in ("catégorie", "categorie"):
+        place["category"] = value
+    elif lowered in ("gps", "coordonnées", "coordonnees", "coordonnées gps", "coordonnees gps"):
         gps_match = _GPS_RE.match(value)
         if gps_match:
             place["latitude"] = float(gps_match.group(1).replace(",", "."))
@@ -389,7 +396,19 @@ def _apply_place_meta(place: dict[str, Any], key: str, value: str) -> None:
         else:
             place.setdefault("extra_meta", []).append(f"GPS : {value}")
     elif lowered == "source":
-        place["source_name"] = value
+        source_link = _LINK_RE.fullmatch(value)
+        if source_link and _safe_url(unescape(source_link.group(2))):
+            place["source_name"] = source_link.group(1)
+            place["source_url"] = unescape(source_link.group(2))
+        else:
+            place["source_name"] = value
+    elif lowered in ("coût", "cout"):
+        if "indisponible" not in value.casefold():
+            place["price"] = value
+    elif lowered in ("coût du transport", "cout du transport"):
+        place["price"] = value
+        if "confirmé" in value.casefold() or "confirme" in value.casefold():
+            place["price_reliability"] = "official"
     elif lowered == "horaires":
         place["opening_hours"] = value
     elif lowered in ("téléphone", "telephone"):
@@ -432,6 +451,7 @@ def _extract_text_plan(raw: str) -> dict[str, Any] | None:
     Retourne None si le texte ne suit pas ce format, afin de conserver le
     rendu Markdown générique pour les autres réponses.
     """
+    raw = _normalize_markdown_itinerary(raw)
     lines = raw.split("\n")
     day_positions: list[tuple[int, int]] = []
     for index, line in enumerate(lines):
@@ -460,20 +480,34 @@ def _extract_text_plan(raw: str) -> dict[str, Any] | None:
                 current_key = slot_key
                 current_place = None
                 continue
-            if current_key is None:
-                continue
             meta_match = _META_LINE_RE.match(stripped)
             if meta_match:
-                if current_place is not None:
-                    _apply_place_meta(
-                        current_place,
-                        meta_match.group("key"),
-                        meta_match.group("value"),
-                    )
+                metadata_key = meta_match.group("key")
+                starts_new_place = (
+                    metadata_key.casefold() in ("adresse",)
+                    and current_place is not None
+                    and current_place.get("address")
+                )
+                if current_place is None or starts_new_place:
+                    current_place = {"name": "Nom du lieu non fourni"}
+                    if current_key == "transport":
+                        item.setdefault("transport_items", []).append(current_place)
+                    else:
+                        item.setdefault("places", []).append(current_place)
+                _apply_place_meta(
+                    current_place,
+                    metadata_key,
+                    meta_match.group("value"),
+                )
+                continue
+            if current_key is None:
                 continue
             if current_place is None:
                 place = _parse_place_line(stripped)
-                if current_key in item and isinstance(item.get(current_key), dict):
+                if current_key == "transport":
+                    item.setdefault("transport_items", []).append(place)
+                    current_place = place
+                elif current_key in item and isinstance(item.get(current_key), dict):
                     # Plusieurs lieux pour un même créneau : on conserve le
                     # premier en carte principale et les suivants en visites.
                     item.setdefault("places", []).append(place)
@@ -485,7 +519,7 @@ def _extract_text_plan(raw: str) -> dict[str, Any] | None:
                 current_place["description"] = (
                     f"{previous} {stripped}".strip()
                 )
-        if not any(isinstance(item.get(key), dict) for key in _SLOT_KEYS):
+        if not any(isinstance(item.get(key), dict) for key in _SLOT_KEYS) and not item.get("places"):
             return None
         for key in _SLOT_KEYS:
             place = item.get(key)
@@ -514,6 +548,94 @@ def _extract_text_plan(raw: str) -> dict[str, Any] | None:
         "destination": destination_match.group(1).strip() if destination_match else None,
         "budget_label": budget_label,
     }
+
+
+def _normalize_markdown_itinerary(raw: str) -> str:
+    """Normalise les listes Markdown irrégulières avant de structurer les jours.
+
+    Les réponses de certains modèles encapsulent les titres de jours dans des
+    ancres HTML/Markdown et les détails de chaque lieu dans une seule puce.
+    Cette étape les convertit en lignes que le parseur de programme comprend.
+    """
+    normalized: list[str] = []
+    in_day = False
+    slot_labels = {
+        "hébergement", "hebergement", "restauration", "lieux et activités",
+        "lieux et activites", "visites et activités", "visites et activites",
+        "lieux", "activité", "activités", "visites",
+        "déplacements", "deplacements", "transport",
+    }
+    metadata_labels = {
+        "adresse", "catégorie", "categorie", "gps", "coordonnées",
+        "coordonnees", "coordonnées gps", "coordonnees gps", "source",
+        "horaires", "téléphone", "telephone",
+        "site", "prix", "coût", "cout", "description", "cuisine",
+        "coût du transport", "cout du transport",
+    }
+    current_slot: str | None = None
+    slot_has_item = False
+
+    def append_place_line(value: str) -> None:
+        """Sépare les métadonnées compactées par l'agent sur une puce."""
+        pieces = re.split(r"\s*[|]\s*", value)
+        first = pieces.pop(0).strip()
+        # L'agent utilise parfois un tiret long pour introduire Adresse.
+        first_parts = re.split(r"\s+[—–]\s+(?=(?:Adresse|GPS|Source|Horaires|Prix|Coût)\s*:)", first, maxsplit=1, flags=re.IGNORECASE)
+        normalized.append(first_parts[0].strip())
+        if len(first_parts) == 2:
+            pieces.insert(0, first_parts[1].strip())
+        for piece in pieces:
+            piece = piece.strip()
+            if piece:
+                normalized.append(piece)
+
+    for original in raw.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        heading = _MARKDOWN_DAY_HEADING_RE.match(original.strip())
+        if heading:
+            normalized.append(f"Jour {heading.group(1)}")
+            in_day = True
+            continue
+        plain_day = _STANDALONE_DAY_RE.match(original.strip())
+        if plain_day:
+            normalized.append(f"Jour {plain_day.group(1)}")
+            in_day = True
+            continue
+        if not in_day:
+            normalized.append(original)
+            continue
+
+        line = re.sub(r"^\s*[-•]\s*", "", original).strip()
+        line = re.sub(r"\[\]\(https?://[^)]+\)", "", line).strip()
+        line = re.sub(r"\*+", "", line).strip()
+        if not line:
+            normalized.append("")
+            continue
+        field = re.match(r"^(?P<label>[^:]{2,50})\s*:\s*(?P<value>.*)$", line)
+        if field:
+            label = field.group("label").strip()
+            value = field.group("value").strip()
+            key = label.casefold()
+            if key in slot_labels:
+                current_slot = key
+                slot_has_item = False
+                normalized.append(f"**{label} :**")
+                if value:
+                    append_place_line(value)
+                    slot_has_item = True
+                continue
+            # Keep detail labels on their own lines so the existing parser
+            # attaches them to the most recent place instead of showing raw Markdown.
+            if key in metadata_labels:
+                normalized.append(f"{label} : {value}" if value else f"{label} :")
+                continue
+        if current_slot in {"lieux et activités", "lieux et activites", "lieux", "activité", "activités", "visites"} and slot_has_item:
+            normalized.append("**Lieux et Activités :**")
+        elif current_slot == "déplacements" and slot_has_item:
+            normalized.append("**Déplacements :**")
+        append_place_line(line)
+        if current_slot:
+            slot_has_item = True
+    return "\n".join(normalized)
 
 
 def _budget_notice_html(paragraph: str) -> str:

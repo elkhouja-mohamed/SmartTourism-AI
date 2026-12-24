@@ -15,7 +15,11 @@ from frontend.components.feedback import render_api_error
 from frontend.components.icons import lucide_icon
 from frontend.components.itinerary import render_itinerary
 from frontend.components.map_view import render_map
-from frontend.components.response_formatter import render_response_html
+from frontend.components.transport_view import render_transport_search
+from frontend.views.agent_chat import (
+    _render_message as _render_chat_message,
+    _send_prompt as _send_chat_prompt,
+)
 
 INTEREST_OPTIONS = [
     "Culture",
@@ -192,12 +196,24 @@ def _render_plan_header(plan: dict[str, Any], program: dict[str, Any]) -> None:
             st.rerun()
 
 
-def _render_plan(plan: dict[str, Any]) -> None:
+def _render_plan(
+    plan: dict[str, Any],
+    *,
+    token: str,
+    on_session_expired: Callable[[], None],
+) -> None:
     program = plan.get("program") or {}
     _render_plan_header(plan, program)
 
-    tab_itinerary, tab_map, tab_budget, tab_response = st.tabs(
-        ["Itinéraire", "Carte interactive", "Budget", "Réponse de l'agent"]
+    tab_itinerary, tab_map, tab_budget, tab_response, tab_transport, tab_weather = st.tabs(
+        [
+            "Itinéraire",
+            "Carte interactive",
+            "Budget",
+            "Réponse de l'agent",
+            "Transport",
+            "Météo",
+        ]
     )
 
     with tab_itinerary:
@@ -261,14 +277,125 @@ def _render_plan(plan: dict[str, Any]) -> None:
                         )
 
     with tab_response:
-        response = str(plan.get("response") or "").strip()
-        if response:
+        conversation_id = plan.get("conversation_id")
+        if conversation_id:
             st.markdown(
-                f'<div class="resp-content">{render_response_html(response)}</div>',
+                '<div class="planning-conversation-heading">'
+                f'{lucide_icon("message-circle", size=18)}'
+                '<div><h3>Conversation avec l’agent</h3>'
+                '<p>Posez une question ou demandez directement une modification de votre séjour.</p>'
+                "</div></div>",
                 unsafe_allow_html=True,
             )
+            try:
+                conversation = api_client.get_conversation(token, int(conversation_id))
+            except api_client.ApiError as exc:
+                if exc.status_code == 401:
+                    on_session_expired()
+                    return
+                render_api_error(exc, prefix="Conversation indisponible : ")
+                conversation = None
+
+            messages = _conversation_followups(
+                list((conversation or {}).get("messages") or [])
+            )
+            with st.container(key="planning_conversation_panel"):
+                if messages:
+                    for index, message in enumerate(messages):
+                        if isinstance(message, dict):
+                            _render_chat_message(
+                                message,
+                                index=index,
+                                show_place_cards=False,
+                                show_structured_extras=False,
+                            )
+                else:
+                    st.markdown(
+                        '<div class="planning-empty-chat">'
+                        f'<span class="planning-empty-chat-icon">{lucide_icon("message-circle", size=21)}</span>'
+                        '<div><strong>À vous la parole</strong>'
+                        '<p>Posez une question sur votre séjour ou demandez un conseil à l’agent. '
+                        'Votre itinéraire reste disponible dans l’onglet dédié.</p></div>'
+                        '</div>',
+                        unsafe_allow_html=True,
+                    )
+
+                prompt = st.chat_input(
+                    "Écrivez un message à l’agent…",
+                    key=f"planning_chat_input_{int(conversation_id)}",
+                    max_chars=4000,
+                    submit_mode="disable",
+                )
+            if prompt and str(prompt).strip():
+                st.session_state["refresh_plan_after_chat"] = True
+                _send_chat_prompt(
+                    token,
+                    str(prompt).strip(),
+                    int(conversation_id),
+                    on_session_expired,
+                )
         else:
-            st.info("Aucune réponse textuelle de l'agent n'est disponible.")
+            st.info("Aucune conversation n’est associée à ce plan.")
+
+    with tab_transport:
+        render_transport_search(program)
+
+    with tab_weather:
+        from frontend.components.weather_view import render_weather
+
+        render_weather(
+            str(program.get("destination") or ""),
+            days=max(1, min(30, int(program.get("days") or len(program.get("items") or []) or 1))),
+            start_date=_program_start_date(program),
+        )
+
+
+def _program_start_date(program: dict[str, Any]) -> date | None:
+    """Retourne une date de séjour uniquement si elle est connue du programme."""
+    for key in ("check_in_date", "start_date", "date"):
+        value = program.get(key)
+        if value:
+            try:
+                return date.fromisoformat(str(value)[:10])
+            except ValueError:
+                pass
+    return None
+
+
+def _conversation_followups(messages: list[Any]) -> list[dict[str, Any]]:
+    """Exclut les tours de génération d’itinéraire déjà visibles dans l’onglet dédié."""
+    kept: list[dict[str, Any]] = []
+    pending_user: dict[str, Any] | None = None
+    hidden_initial_itinerary = False
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        role = str(message.get("role") or "")
+        if role == "user":
+            if pending_user is not None:
+                kept.append(pending_user)
+            pending_user = message
+            continue
+
+        details = message.get("details")
+        details = details if isinstance(details, dict) else {}
+        intent = str(details.get("intent") or "").lower()
+        is_itinerary_answer = intent in {"trip_planning", "intent.trip_planning"} and isinstance(
+            details.get("program"), dict
+        )
+        if is_itinerary_answer and not hidden_initial_itinerary:
+            # Cette paire est représentée dans l’onglet Itinéraire, pas ici.
+            pending_user = None
+            hidden_initial_itinerary = True
+            continue
+        if pending_user is not None:
+            kept.append(pending_user)
+            pending_user = None
+        kept.append(message)
+
+    if pending_user is not None:
+        kept.append(pending_user)
+    return kept
 
 
 def _render_planning_form() -> tuple[
@@ -488,6 +615,11 @@ def render_trip_planning(
                             "Réessayez ou précisez la destination."
                         )
                     else:
+                        if check_in:
+                            normalized["program"]["check_in_date"] = check_in.isoformat()
+                        if check_out:
+                            normalized["program"]["check_out_date"] = check_out.isoformat()
+                        normalized["program"].setdefault("days", days)
                         st.session_state["last_plan"] = normalized
                         st.session_state["conversation_id"] = normalized.get(
                             "conversation_id"
@@ -495,7 +627,8 @@ def render_trip_planning(
                         st.rerun()
 
     plan = st.session_state.get("last_plan")
-    if plan is None:
+    refresh_plan = bool(st.session_state.pop("refresh_plan_after_chat", False))
+    if plan is None or refresh_plan:
         try:
             latest = api_client.get_latest_plan(token)
         except api_client.ApiError as exc:
@@ -504,13 +637,21 @@ def render_trip_planning(
                 return
             latest = None
         else:
-            plan = normalize_plan(latest)
-            if plan is not None:
-                st.session_state["last_plan"] = plan
+            refreshed_plan = normalize_plan(latest)
+            if refreshed_plan is not None and (
+                plan is None
+                or refreshed_plan.get("conversation_id") == plan.get("conversation_id")
+            ):
+                plan = refreshed_plan
+                st.session_state["last_plan"] = refreshed_plan
 
     if plan is not None:
         st.markdown('<div class="planning-section-divider"></div>', unsafe_allow_html=True)
-        _render_plan(plan)
+        _render_plan(
+            plan,
+            token=token,
+            on_session_expired=on_session_expired,
+        )
     else:
         st.markdown(
             '<div class="planning-how-title">Comment ça marche ?</div>',

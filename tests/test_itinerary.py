@@ -21,7 +21,8 @@ def test_place_card_escapes_html_and_rejects_unsafe_links():
     assert "<script>" not in html
     assert "&lt;script&gt;" in html
     assert "Rue &lt;b&gt;Test&lt;/b&gt;" in html
-    assert "Prix : 120 MAD" in html
+    assert "120 MAD" in html
+    assert "itinerary-price-estimated" in html
     assert "javascript:" not in html
     assert "data:text/html" not in html
 
@@ -78,6 +79,56 @@ def test_place_card_renders_tariff_retrieval_time_icon():
 
     assert "Tarif récupéré le : 2026-12-24T10:00:00+00:00" in html
     assert 'class="lucide lucide-clock"' in html
+
+
+def test_place_card_uses_distinct_confirmed_estimated_and_unavailable_badges():
+    confirmed = _place_card_html({
+        "name": "Musée",
+        "price": "70 MAD",
+        "price_currency": "MAD",
+        "price_reliability": "official_website",
+    })
+    estimated = _place_card_html({
+        "name": "Restaurant",
+        "price": "120 MAD",
+        "price_currency": "MAD",
+        "price_reliability": "estimated",
+    })
+    unavailable = _place_card_html({"name": "Hôtel", "price": None})
+
+    assert "itinerary-price-confirmed" in confirmed
+    assert "Confirmé" in confirmed
+    assert "itinerary-price-estimated" in estimated
+    assert "Estimé" in estimated
+    assert "itinerary-price-unavailable" in unavailable
+    assert "Prix indisponible" in unavailable
+
+
+def test_day_card_places_travel_distance_duration_and_cost_in_dedicated_section():
+    html = _day_card_html({
+        "day": 1,
+        "places": [],
+        "travel_legs": [{
+            "from_name": "Hôtel",
+            "to_name": "Musée",
+            "distance_km": 1.2,
+            "duration_minutes": 18,
+            "is_estimate": False,
+        }],
+        "transport_items": [{
+            "name": "Tramway",
+            "price": "8 MAD",
+            "price_currency": "MAD",
+            "price_reliability": "official",
+        }],
+    }, 1)
+
+    assert "itinerary-travel" in html
+    assert "itinerary-travel-stats" in html
+    assert "1,2 km" in html
+    assert "18 min" in html
+    assert "Tramway" in html
+    assert "itinerary-price-confirmed" in html
 
 
 def test_day_card_builds_visits_slots_and_notes():
@@ -190,8 +241,11 @@ def test_day_card_renders_travel_legs_and_provenance_links():
 
     assert "itinerary-travel" in html
     assert "Déplacements" in html
-    assert "Jardin Majorelle → Le Jardin : 1,2 km · 15 min (réel)" in html
-    assert "Le Jardin → Riad Yasmine : 2,5 km · 1 h 05 (estimé)" in html
+    assert "Jardin Majorelle" in html and "Le Jardin" in html
+    assert "1,2 km" in html and "15 min" in html
+    assert "2,5 km" in html and "1 h 05" in html
+    assert "itinerary-travel-kind-calculated" in html
+    assert "itinerary-travel-kind-estimated" in html
     assert 'href="https://routing.openstreetmap.de/route"' in html
     assert 'href="https://tourisme.gov.ma/jardin"' in html
     assert "Office du Tourisme" in html
@@ -220,9 +274,12 @@ def test_day_card_renders_transport_cost_and_unavailable_status():
         1,
     )
 
-    assert "Bus vers le musée : 12 MAD" in html
-    assert "Tarif confirmé par une source officielle" in html
-    assert "Taxi retour : — (Tarif indisponible)" in html
+    assert "Bus vers le musée" in html
+    assert "12 MAD" in html
+    assert "itinerary-price-confirmed" in html
+    assert "Taxi retour" in html
+    assert "itinerary-price-unavailable" in html
+    assert "Indisponible" in html
 
 
 def test_program_sources_include_price_transport_and_routing_sources():

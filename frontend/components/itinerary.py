@@ -115,6 +115,36 @@ def _price_status(place: dict[str, Any]) -> str:
     return "Prix estimé, source à confirmer"
 
 
+def _price_status_key(place: dict[str, Any]) -> str:
+    if place.get("price") in (None, ""):
+        return "unavailable"
+    reliability = str(place.get("price_reliability") or "").lower()
+    return (
+        "confirmed"
+        if reliability in {"official", "official_website", "free_mode"}
+        else "estimated"
+    )
+
+
+def _price_badge_html(place: dict[str, Any]) -> str:
+    """Affiche montant et fiabilité sans ambiguïté, y compris les prix absents."""
+    status = _price_status_key(place)
+    status_label = {
+        "confirmed": "Confirmé",
+        "estimated": "Estimé",
+        "unavailable": "Indisponible",
+    }[status]
+    amount = _format_price(place) or "Prix indisponible"
+    return (
+        f'<div class="itinerary-price-row itinerary-price-{status}" '
+        f'title="{escape(_price_status(place), quote=True)}">'
+        f'<span class="itinerary-price-amount">{lucide_icon("wallet", size=13)}'
+        f'<strong>{escape(amount)}</strong></span>'
+        f'<span class="itinerary-price-status">{status_label}</span>'
+        "</div>"
+    )
+
+
 def _place_card_html(place: dict[str, Any]) -> str:
     """Construit la carte HTML d'un lieu d'une journée."""
     name = escape(str(place.get("name") or "Lieu sans nom"))
@@ -143,9 +173,6 @@ def _place_card_html(place: dict[str, Any]) -> str:
         meta_parts.append(
             ("map-pin", f"Horaires : {escape(str(place['opening_hours']))}")
         )
-    price = _format_price(place)
-    price_label = f"Prix : {price} — {_price_status(place)}" if price else _price_status(place)
-    meta_parts.append(("wallet", escape(price_label)))
     retrieved_at = place.get("price_retrieved_at")
     if retrieved_at:
         meta_parts.append(("clock", f"Tarif récupéré le : {escape(str(retrieved_at))}"))
@@ -198,6 +225,7 @@ def _place_card_html(place: dict[str, Any]) -> str:
         if description and str(description).strip()
         else ""
     )
+    price_html = _price_badge_html(place)
 
     links_html = (
         f'<div class="itinerary-links">{"".join(links)}</div>' if links else ""
@@ -206,7 +234,7 @@ def _place_card_html(place: dict[str, Any]) -> str:
         '<div class="itinerary-place">'
         f'<div class="itinerary-place-head"><span class="itinerary-place-name">{name}'
         f"</span>{category_html}</div>"
-        f"{description_html}{meta_html}{links_html}</div>"
+        f"{description_html}{price_html}{meta_html}{links_html}</div>"
     )
 
 
@@ -291,8 +319,19 @@ def _travel_html(item: dict[str, Any]) -> str:
         destination = escape(str(leg.get("to_name") or "Étape"))
         distance = _format_distance(leg.get("distance_km"))
         duration = _format_duration(leg.get("duration_minutes"))
-        details = " · ".join(part for part in (distance, duration) if part)
-        estimate = "estimé" if leg.get("is_estimate") else "réel"
+        stat_parts: list[str] = []
+        if distance:
+            stat_parts.append(
+                f'<span class="itinerary-travel-stat">{lucide_icon("map", size=12)}'
+                f"{escape(distance)}</span>"
+            )
+        if duration:
+            stat_parts.append(
+                f'<span class="itinerary-travel-stat">{lucide_icon("clock", size=12)}'
+                f"{escape(duration)}</span>"
+            )
+        estimate_key = "estimated" if leg.get("is_estimate") else "calculated"
+        estimate_label = "estimé" if leg.get("is_estimate") else "calculé"
         source_url = _safe_url(leg.get("source_url"))
         if source_url:
             source_label = escape(str(leg.get("source_name") or "Source"))
@@ -304,21 +343,27 @@ def _travel_html(item: dict[str, Any]) -> str:
             source_html = ""
         rows.append(
             '<div class="itinerary-travel-leg">'
-            f"{origin} → {destination}"
-            + (f" : {escape(details)}" if details else "")
-            + f" ({estimate}){source_html}</div>"
+            '<div class="itinerary-travel-route">'
+            f'<strong>{origin} <span aria-hidden="true">→</span> {destination}</strong>'
+            f'<span class="itinerary-travel-kind itinerary-travel-kind-{estimate_key}">{estimate_label}</span>'
+            "</div>"
+            + (f'<div class="itinerary-travel-stats">{"".join(stat_parts)}</div>' if stat_parts else "")
+            + (f'<div class="itinerary-travel-source">{source_html.lstrip(" ·")}</div>' if source_html else "")
+            + "</div>"
         )
     transport_rows: list[str] = []
     for transport in transport_items:
-        price = _format_price(transport)
         label = str(transport.get("name") or "Transport")
-        status = _price_status(transport)
         retrieved_at = transport.get("price_retrieved_at")
-        date_suffix = f" · récupéré le {retrieved_at}" if retrieved_at else ""
         transport_rows.append(
-            '<div class="itinerary-travel-leg">'
-            f"{escape(label)} : {escape(price) if price else '—'} "
-            f"({escape(status)}{escape(date_suffix)})</div>"
+            '<div class="itinerary-travel-cost-row">'
+            f'<span class="itinerary-travel-cost-name">{escape(label)}</span>'
+            f"{_price_badge_html(transport)}"
+            + (
+                f'<span class="itinerary-travel-retrieved">Tarif récupéré le {escape(str(retrieved_at))}</span>'
+                if retrieved_at else ""
+            )
+            + "</div>"
         )
     travel_rows = "".join(rows)
     if transport_rows:
@@ -346,7 +391,8 @@ def _day_card_html(item: dict[str, Any], index: int) -> str:
         visits = "".join(_place_card_html(place) for place in places)
         visits_html = (
             '<div class="itinerary-section">'
-            '<div class="itinerary-section-title">Visites</div>'
+            '<div class="itinerary-section-title">'
+            f'{lucide_icon("map-pin", size=13)}<span>Visites</span></div>'
             f'<div class="itinerary-places">{visits}</div></div>'
         )
     else:
@@ -558,10 +604,16 @@ def render_itinerary(
         unsafe_allow_html=True,
     )
 
-    for index, item in enumerate(items, start=1):
-        if not isinstance(item, dict):
-            continue
-        st.markdown(_day_card_html(item, index), unsafe_allow_html=True)
+    day_cards = "".join(
+        _day_card_html(item, index)
+        for index, item in enumerate(items, start=1)
+        if isinstance(item, dict)
+    )
+    if day_cards:
+        st.markdown(
+            f'<div class="itinerary-days">{day_cards}</div>',
+            unsafe_allow_html=True,
+        )
 
     if show_sources:
         sources = program_sources(program)

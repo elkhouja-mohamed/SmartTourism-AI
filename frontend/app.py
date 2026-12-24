@@ -36,6 +36,11 @@ _CSS = """
     .stApp {
         background: linear-gradient(135deg, #f4fbfa 0%, #eef4ff 100%);
     }
+    [data-testid="stAppViewContainer"] {
+        min-height: 100vh;
+        background: linear-gradient(135deg, #f4fbfa 0%, #eef4ff 100%);
+        background-attachment: fixed;
+    }
     /* Masquer la barre d'outils Streamlit (Stop, Deploy, menu) */
     [data-testid="stHeader"],
     [data-testid="stToolbar"],
@@ -406,9 +411,145 @@ _CSS = """
         box-shadow: 0 10px 26px rgba(15, 61, 62, 0.07);
     }
     .st-key-chat_welcome {
-        background: linear-gradient(135deg, #ffffff 0%, #effaf7 100%);
-        border-color: rgba(15, 118, 110, 0.18);
-        border-radius: 18px;
+        position: relative;
+        overflow: hidden;
+        margin-top: 0.75rem;
+        padding: 1.5rem 1.65rem;
+        background:
+            radial-gradient(circle at 85% 15%, rgba(94, 234, 212, 0.20), transparent 30%),
+            linear-gradient(125deg, #ffffff 0%, #f4fbf9 58%, #eff7ff 100%);
+        border: 1px solid rgba(15, 118, 110, 0.16);
+        border-radius: 24px;
+        box-shadow: 0 14px 36px rgba(15, 61, 62, 0.07);
+    }
+    .assistant-welcome-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 200px;
+        align-items: center;
+        gap: 1.5rem;
+        min-height: 190px;
+    }
+    .assistant-welcome-copy { min-width: 0; }
+    .assistant-welcome-kicker {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        margin-bottom: 0.65rem;
+        color: #0f766e;
+        font-size: 0.72rem;
+        font-weight: 750;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+    }
+    .assistant-welcome-kicker .lucide { color: #0e9a8d; }
+    .assistant-welcome-copy h2 {
+        max-width: 680px;
+        margin: 0;
+        color: #123f3e;
+        font-size: clamp(1.8rem, 3vw, 2.55rem);
+        font-weight: 760;
+        letter-spacing: -0.04em;
+        line-height: 1.12;
+    }
+    .assistant-welcome-copy p {
+        max-width: 650px;
+        margin: 0.75rem 0 0;
+        color: #526e6b;
+        font-size: 0.96rem;
+        line-height: 1.7;
+    }
+    .assistant-welcome-tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.45rem;
+        margin-top: 1rem;
+    }
+    .assistant-welcome-tags span {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.28rem 0.65rem;
+        border: 1px solid rgba(15, 118, 110, 0.15);
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.7);
+        color: #23685f;
+        font-size: 0.72rem;
+        font-weight: 650;
+    }
+    .assistant-welcome-art {
+        position: relative;
+        display: grid;
+        place-items: center;
+        width: 184px;
+        height: 184px;
+        justify-self: center;
+        border: 1px solid rgba(15, 118, 110, 0.12);
+        border-radius: 50%;
+        background: radial-gradient(circle, rgba(255, 255, 255, 0.96) 0 38%, rgba(225, 245, 240, 0.72) 39% 62%, rgba(255,255,255,0.16) 63%);
+        box-shadow: inset 0 0 0 12px rgba(255, 255, 255, 0.24), 0 16px 35px rgba(15, 118, 110, 0.09);
+    }
+    .assistant-welcome-orbit {
+        display: grid;
+        place-items: center;
+        width: 90px;
+        height: 90px;
+        border: 1px solid rgba(15, 118, 110, 0.15);
+        border-radius: 28px;
+        background: linear-gradient(145deg, #ffffff, #eaf8f4);
+        color: #0f766e;
+        box-shadow: 0 12px 26px rgba(15, 118, 110, 0.14);
+        transform: rotate(-8deg);
+    }
+    .assistant-welcome-orbit .lucide { transform: rotate(8deg); }
+    .assistant-welcome-spark {
+        position: absolute;
+        display: grid;
+        place-items: center;
+        width: 34px;
+        height: 34px;
+        border: 1px solid rgba(15, 118, 110, 0.12);
+        border-radius: 12px;
+        background: #ffffff;
+        color: #0f766e;
+        box-shadow: 0 6px 14px rgba(15, 61, 62, 0.1);
+    }
+    .assistant-welcome-spark-one { top: 15px; right: 18px; }
+    .assistant-welcome-spark-two { bottom: 18px; left: 14px; color: #0e7490; }
+    .st-key-chat_suggestions {
+        margin: 0.8rem 0 0.25rem;
+        padding: 0.1rem 0.1rem 0;
+    }
+    .assistant-suggestions-heading {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+        margin: 0 0 0.55rem;
+        color: #53716e;
+        font-size: 0.77rem;
+        font-weight: 700;
+        letter-spacing: 0.025em;
+    }
+    .assistant-suggestions-heading .lucide { color: #0f8b80; }
+    .st-key-chat_suggestions button {
+        min-height: 2.35rem;
+        border: 1px solid #d8e7e3 !important;
+        border-radius: 999px !important;
+        background: rgba(255, 255, 255, 0.86) !important;
+        color: #315854 !important;
+        font-size: 0.78rem !important;
+        font-weight: 600 !important;
+        box-shadow: 0 2px 8px rgba(15, 61, 62, 0.035) !important;
+        transition: transform 150ms ease, border-color 150ms ease, background 150ms ease;
+    }
+    .st-key-chat_suggestions button:hover {
+        transform: translateY(-1px);
+        border-color: rgba(15, 118, 110, 0.4) !important;
+        background: #f0faf7 !important;
+        color: #0f5e56 !important;
+    }
+    .st-key-chat_suggestions button[aria-pressed="true"] {
+        border-color: #0f766e !important;
+        background: #e8f7f3 !important;
+        color: #0f5e56 !important;
     }
     /* Bulles de conversation */
     [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) {
@@ -437,6 +578,111 @@ _CSS = """
     }
     [data-testid="stChatMessage"] .stMarkdown p {
         line-height: 1.6;
+    }
+    /* Cadre du fil de conversation de l’assistant */
+    .st-key-chat_thread {
+        width: min(100%, 1040px);
+        margin: 0.85rem auto 1rem;
+        padding: 1rem;
+        border: 1px solid rgba(15, 118, 110, 0.11);
+        border-radius: 22px;
+        background:
+            radial-gradient(circle at 100% 0%, rgba(20, 184, 166, 0.055), transparent 30%),
+            linear-gradient(160deg, rgba(248, 252, 251, 0.92), rgba(255, 255, 255, 0.96));
+        box-shadow: 0 12px 34px rgba(15, 61, 62, 0.055);
+    }
+    .st-key-chat_thread [data-testid="stChatMessage"] {
+        max-width: 100%;
+        margin-bottom: 0.8rem;
+    }
+    .st-key-chat_thread [data-testid="stChatMessage"]:last-child {
+        margin-bottom: 0;
+    }
+    .st-key-chat_thread [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) {
+        border-radius: 18px 18px 18px 7px;
+        background: linear-gradient(155deg, #ffffff 0%, #f8fcfb 100%);
+    }
+    .st-key-chat_thread [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {
+        max-width: min(78%, 680px);
+        border-radius: 18px 18px 5px 18px;
+    }
+    /* Retirer le panneau Streamlit autour du chat-input, sans toucher au champ. */
+    [data-testid="stBottom"],
+    [data-testid="stBottomBlockContainer"] {
+        background: linear-gradient(135deg, #f4fbfa 0%, #eef4ff 100%) !important;
+        background-attachment: fixed !important;
+        border: 0 !important;
+        box-shadow: none !important;
+        backdrop-filter: none !important;
+    }
+    [data-testid="stBottom"]::before,
+    [data-testid="stBottomBlockContainer"]::before {
+        background: linear-gradient(135deg, #f4fbfa 0%, #eef4ff 100%) !important;
+        background-attachment: fixed !important;
+        border: 0 !important;
+        box-shadow: none !important;
+        pointer-events: none !important;
+    }
+    [data-testid="stBottomBlockContainer"] {
+        padding: 0.35rem 1.5rem 0.65rem !important;
+    }
+    .stApp [data-testid="stChatInput"] {
+        position: relative;
+        margin: 0.25rem 0 0.15rem;
+        padding: 0.18rem 0.25rem 0.18rem 0.75rem !important;
+        border: 1px solid #cfe2de !important;
+        border-radius: 16px;
+        background: #ffffff !important;
+        box-shadow: none !important;
+        transition: border-color 150ms ease, box-shadow 150ms ease;
+    }
+    .stApp [data-testid="stChatInput"]:focus-within {
+        border-color: #0f766e !important;
+        box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.1) !important;
+    }
+    .stApp [data-testid="stChatInput"] > div {
+        margin: 0 !important;
+        padding: 0 !important;
+        background: transparent !important;
+        border: 0 !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+    }
+    .stApp [data-testid="stChatInput"] textarea {
+        min-height: 2.9rem;
+        padding: 0.62rem 0.25rem;
+        border: 0 !important;
+        border-radius: 0;
+        background: #ffffff !important;
+        box-shadow: none !important;
+        color: #173f3c;
+        font-size: 0.92rem;
+        line-height: 1.5;
+    }
+    .stApp [data-testid="stChatInput"] textarea:focus {
+        border: 0 !important;
+        box-shadow: none !important;
+        outline: none !important;
+    }
+    .stApp [data-testid="stChatInput"] button {
+        width: 2.35rem;
+        height: 2.35rem;
+        min-width: 2.35rem;
+        border: 0 !important;
+        border-radius: 12px !important;
+        background: linear-gradient(135deg, #0f766e, #0e7490) !important;
+        color: #ffffff !important;
+        box-shadow: 0 4px 10px rgba(15, 118, 110, 0.2) !important;
+        transition: transform 150ms ease, filter 150ms ease, box-shadow 150ms ease;
+    }
+    .stApp [data-testid="stChatInput"] button:hover:not(:disabled) {
+        transform: translateY(-1px);
+        filter: brightness(1.04);
+        box-shadow: 0 6px 14px rgba(15, 118, 110, 0.25) !important;
+    }
+    .stApp [data-testid="stChatInput"] button:disabled {
+        opacity: 0.55;
+        box-shadow: none !important;
     }
     /* En-tête et badges de réponse de l'agent */
     .agent-response-header {
@@ -1217,6 +1463,334 @@ _CSS = """
         font-weight: 700;
         color: #0f3d3e;
     }
+    .planning-response-banner {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.8rem;
+        margin: 0 0 1rem;
+        padding: 1rem 1.1rem;
+        border: 1px solid rgba(15, 118, 110, 0.14);
+        border-radius: 16px;
+        background: linear-gradient(135deg, #f0fdfa 0%, #ffffff 75%);
+    }
+    .planning-response-icon {
+        display: inline-flex;
+        flex: 0 0 auto;
+        align-items: center;
+        justify-content: center;
+        width: 2.25rem;
+        height: 2.25rem;
+        border-radius: 12px;
+        background: #0f766e;
+        color: #ffffff;
+        box-shadow: 0 5px 13px rgba(15, 118, 110, 0.18);
+    }
+    .planning-response-banner h3 {
+        margin: 0 0 0.15rem;
+        color: #0f3d3e;
+        font-size: 1rem;
+        font-weight: 750;
+        line-height: 1.35;
+    }
+    .planning-response-banner p {
+        margin: 0;
+        color: #5b7774;
+        font-size: 0.82rem;
+        line-height: 1.5;
+    }
+    .st-key-planning_response_budget_card {
+        margin-top: 1rem;
+        padding: 1rem 1.1rem 0.8rem;
+        border: 1px solid rgba(15, 118, 110, 0.15);
+        border-radius: 18px;
+        background: linear-gradient(155deg, #ffffff 0%, #f7fcfa 100%);
+        box-shadow: 0 8px 24px rgba(15, 61, 62, 0.055);
+    }
+    .planning-response-budget-heading {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        margin: 0 0 0.75rem;
+        color: #0f3d3e;
+        font-size: 1rem;
+        font-weight: 750;
+    }
+    .planning-response-budget-heading .lucide {
+        color: #0f766e;
+    }
+    .planning-conversation-heading {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.65rem;
+        margin: 1.5rem 0 0.8rem;
+        padding-top: 1.15rem;
+        border-top: 1px solid rgba(15, 118, 110, 0.12);
+        color: #0f766e;
+    }
+    .planning-conversation-heading > .lucide {
+        flex: 0 0 auto;
+        margin-top: 0.2rem;
+    }
+    .planning-conversation-heading h3 {
+        margin: 0;
+        color: #0f3d3e;
+        font-size: 1rem;
+        font-weight: 750;
+        line-height: 1.4;
+    }
+    .planning-conversation-heading p {
+        margin: 0.12rem 0 0;
+        color: #617876;
+        font-size: 0.82rem;
+        line-height: 1.5;
+    }
+    .st-key-planning_conversation_panel {
+        padding: 1rem 1.1rem 0.1rem;
+        border: 1px solid rgba(15, 118, 110, 0.13);
+        border-radius: 20px;
+        background:
+            radial-gradient(circle at 100% 0%, rgba(20, 184, 166, 0.06), transparent 34%),
+            linear-gradient(160deg, #f8fcfb 0%, #ffffff 54%, #f8faff 100%);
+        box-shadow: 0 10px 28px rgba(15, 61, 62, 0.055);
+    }
+    .st-key-planning_conversation_panel [data-testid="stChatMessage"] {
+        max-width: 100%;
+        margin-bottom: 0.7rem;
+    }
+    .planning-empty-chat {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.8rem;
+        margin: 0.2rem 0 0.85rem;
+        padding: 1rem 1.05rem;
+        border: 1px dashed rgba(15, 118, 110, 0.23);
+        border-radius: 15px;
+        background: rgba(255, 255, 255, 0.72);
+    }
+    .planning-empty-chat-icon {
+        display: grid;
+        flex: 0 0 auto;
+        place-items: center;
+        width: 2.5rem;
+        height: 2.5rem;
+        border-radius: 13px;
+        background: #e9f7f3;
+        color: #0f766e;
+    }
+    .planning-empty-chat strong {
+        color: #174c46;
+        font-size: 0.88rem;
+        font-weight: 700;
+    }
+    .planning-empty-chat p {
+        margin: 0.15rem 0 0;
+        color: #5d7773;
+        font-size: 0.78rem;
+        line-height: 1.55;
+    }
+    .st-key-planning_conversation_panel [data-testid="stChatInput"] {
+        margin-top: 0.65rem;
+        padding: 0.16rem 0.24rem 0.16rem 0.7rem !important;
+        border: 1px solid #cfe2de !important;
+        border-radius: 16px;
+        background: #ffffff !important;
+        box-shadow: none !important;
+    }
+    .st-key-planning_conversation_panel [data-testid="stChatInput"]:focus-within {
+        border-color: #0f766e !important;
+        box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.1) !important;
+    }
+    .st-key-planning_conversation_panel [data-testid="stChatInput"] > div {
+        margin: 0 !important;
+        padding: 0 !important;
+        border: 0 !important;
+        border-radius: 0 !important;
+        background: transparent !important;
+        box-shadow: none !important;
+    }
+    .st-key-planning_conversation_panel [data-testid="stChatInput"] textarea {
+        min-height: 2.9rem;
+        border: 0 !important;
+        border-radius: 0;
+        background: #ffffff !important;
+        box-shadow: none !important;
+        font-size: 0.92rem;
+    }
+    .st-key-planning_conversation_panel [data-testid="stChatInput"] textarea:focus {
+        border-color: #0f766e !important;
+        box-shadow: 0 0 0 3px rgba(15, 118, 110, 0.1) !important;
+    }
+    .st-key-planning_conversation_panel [data-testid="stChatInput"] button {
+        border-radius: 12px;
+        background: #0f766e;
+        color: #ffffff;
+        transition: background 140ms ease, transform 140ms ease;
+    }
+    .st-key-planning_conversation_panel [data-testid="stChatInput"] button:hover {
+        background: #0d5f59;
+        transform: translateY(-1px);
+    }
+    .transport-intro {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.75rem;
+        margin: 0.2rem 0 1rem;
+        padding: 1rem 1.1rem;
+        border: 1px solid #d8eae6;
+        border-radius: 17px;
+        background: linear-gradient(135deg, #f0fdfa, #ffffff 72%);
+    }
+    .transport-intro-icon,
+    .transport-provider-icon {
+        display: inline-flex;
+        flex: 0 0 auto;
+        align-items: center;
+        justify-content: center;
+        border-radius: 13px;
+        background: #0f766e;
+        color: #ffffff;
+    }
+    .transport-intro-icon {
+        width: 2.55rem;
+        height: 2.55rem;
+    }
+    .transport-intro h3 {
+        margin: 0;
+        color: #0f3d3e;
+        font-size: 1.02rem;
+        font-weight: 750;
+    }
+    .transport-intro p {
+        margin: 0.2rem 0 0;
+        color: #5c7774;
+        font-size: 0.82rem;
+        line-height: 1.55;
+    }
+    .st-key-planning_transport_search_form {
+        padding: 1rem 1.1rem 0.8rem;
+        border: 1px solid #e0ebe9;
+        border-radius: 18px;
+        background: rgba(255, 255, 255, 0.94);
+        box-shadow: 0 7px 22px rgba(15, 61, 62, 0.045);
+    }
+    .transport-query-summary {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.45rem;
+        margin: 1rem 0 0.7rem;
+        padding: 0.8rem 0.9rem;
+        border: 1px solid #dcebe8;
+        border-radius: 14px;
+        background: #f8fcfb;
+    }
+    .transport-query-summary > span {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.32rem;
+        padding: 0.28rem 0.55rem;
+        border-radius: 9px;
+        background: #ffffff;
+        color: #194e4b;
+        font-size: 0.78rem;
+        font-weight: 650;
+    }
+    .transport-query-summary .lucide {
+        color: #0f766e;
+    }
+    .transport-query-summary .transport-query-arrow {
+        padding: 0.2rem;
+        background: transparent;
+    }
+    .transport-query-summary .transport-query-detail {
+        margin-left: auto;
+        color: #607572;
+        font-weight: 550;
+    }
+    .transport-provider-card {
+        min-height: 13.5rem;
+        margin-bottom: 0.65rem;
+        padding: 1rem;
+        border: 1px solid #dfebe9;
+        border-top: 3px solid #0f766e;
+        border-radius: 17px;
+        background: linear-gradient(180deg, #ffffff 0%, #f9fcfb 100%);
+        box-shadow: 0 7px 20px rgba(15, 61, 62, 0.045);
+    }
+    .transport-provider-train { border-top-color: #0e7490; }
+    .transport-provider-ctm { border-top-color: #0f766e; }
+    .transport-provider-bus { border-top-color: #b45309; }
+    .transport-provider-train .transport-provider-icon { background: #0e7490; }
+    .transport-provider-bus .transport-provider-icon { background: #b45309; }
+    .transport-provider-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+    }
+    .transport-provider-icon {
+        width: 2.5rem;
+        height: 2.5rem;
+    }
+    .transport-provider-kind {
+        padding: 0.22rem 0.55rem;
+        border: 1px solid #dcebe8;
+        border-radius: 999px;
+        background: #f5faf9;
+        color: #4d6966;
+        font-size: 0.69rem;
+        font-weight: 700;
+    }
+    .transport-provider-card h3 {
+        margin: 0.75rem 0 0.2rem;
+        font-size: 1rem;
+        font-weight: 750;
+    }
+    .transport-provider-card p {
+        min-height: 2.6rem;
+        margin: 0;
+        color: #617572;
+        font-size: 0.77rem;
+        line-height: 1.5;
+    }
+    .transport-provider-facts {
+        display: grid;
+        gap: 0.3rem;
+        margin-top: 0.75rem;
+        padding-top: 0.65rem;
+        border-top: 1px solid #e8f0ee;
+        color: #647875;
+        font-size: 0.72rem;
+    }
+    .transport-provider-facts span {
+        display: flex;
+        justify-content: space-between;
+        gap: 0.5rem;
+    }
+    .transport-provider-facts strong {
+        color: #8a5a15;
+        font-weight: 700;
+    }
+    .st-key-planning_response_budget_card [data-testid="stMetric"] {
+        min-height: 6rem;
+        padding: 0.75rem 0.85rem;
+        border: 1px solid #e2efec;
+        border-radius: 13px;
+        background: #ffffff;
+        box-shadow: 0 3px 10px rgba(15, 61, 62, 0.035);
+    }
+    .st-key-planning_response_budget_card [data-testid="stMetricLabel"] {
+        color: #58716f;
+        font-size: 0.75rem;
+    }
+    .st-key-planning_response_budget_card [data-testid="stMetricValue"] {
+        color: #0f3d3e;
+        font-size: clamp(1.05rem, 2vw, 1.35rem);
+        font-weight: 750;
+    }
+    .st-key-planning_response_budget_card [data-testid="stProgress"] > div > div {
+        border-radius: 999px;
+    }
     .planning-alternative {
         display: flex;
         align-items: flex-start;
@@ -1238,19 +1812,208 @@ _CSS = """
     }
     /* Onglets */
     .stTabs [data-baseweb="tab-list"] {
-        gap: 0.35rem;
-        border-bottom: 1px solid rgba(15, 118, 110, 0.14);
+        display: flex;
+        align-items: center;
+        gap: 0.28rem;
+        width: fit-content;
+        max-width: 100%;
+        margin: 0.35rem 0 0.9rem;
+        padding: 0.32rem;
+        border: 1px solid rgba(15, 118, 110, 0.13);
+        border-radius: 15px;
+        background: rgba(255, 255, 255, 0.78);
+        box-shadow: 0 5px 16px rgba(15, 61, 62, 0.045);
+        overflow-x: auto;
+        scrollbar-width: thin;
     }
     .stTabs [data-baseweb="tab"] {
-        border-radius: 10px 10px 0 0;
-        padding: 0.55rem 0.9rem;
+        flex: 0 0 auto;
+        min-height: 2.45rem;
+        padding: 0.55rem 0.85rem;
+        border: 0 !important;
+        border-radius: 11px;
+        color: #55716e;
+        font-size: 0.82rem;
+        font-weight: 650;
+        transition: color 150ms ease, background 150ms ease, box-shadow 150ms ease;
+    }
+    .stTabs [data-baseweb="tab"]:hover {
+        background: #f0f8f6;
+        color: #0f5f57;
+    }
+    .stTabs [data-baseweb="tab"][aria-selected="true"] {
+        background: linear-gradient(135deg, #e4f5f0, #edf6fb);
+        color: #0d5f57 !important;
+        box-shadow: inset 0 0 0 1px rgba(15, 118, 110, 0.12),
+                    0 2px 7px rgba(15, 61, 62, 0.06);
+    }
+    .stTabs [data-baseweb="tab"]:focus-visible {
+        outline: 2px solid rgba(15, 118, 110, 0.55);
+        outline-offset: 2px;
+    }
+    .stTabs [data-baseweb="tab-highlight"] {
+        display: none !important;
+    }
+    .stTabs [data-baseweb="tab-border"] {
+        display: none !important;
+    }
+    .stTabs [data-baseweb="tab-panel"] {
+        padding-top: 0.2rem;
+    }
+    /* Prévisions météo */
+    .weather-hero {
+        display: flex;
+        align-items: center;
+        gap: 0.9rem;
+        margin: 0.25rem 0 0.85rem;
+        padding: 1rem 1.15rem;
+        border: 1px solid rgba(14, 116, 144, 0.15);
+        border-radius: 17px;
+        background: linear-gradient(120deg, #f0f9ff 0%, #f0fdfa 100%);
+        box-shadow: 0 6px 18px rgba(15, 61, 62, 0.045);
+    }
+    .weather-hero-icon {
+        display: grid;
+        flex: 0 0 auto;
+        place-items: center;
+        width: 3rem;
+        height: 3rem;
+        border: 1px solid rgba(14, 116, 144, 0.12);
+        border-radius: 15px;
+        background: #ffffff;
+        color: #0e7490;
+    }
+    .weather-hero-kicker {
+        margin-bottom: 0.12rem;
+        color: #0f766e;
+        font-size: 0.66rem;
+        font-weight: 750;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+    }
+    .weather-hero h2 {
+        margin: 0;
+        color: #123f3e;
+        font-size: 1.2rem;
+        font-weight: 750;
+        line-height: 1.25;
+    }
+    .weather-hero p {
+        margin: 0.15rem 0 0;
+        color: #5d7775;
+        font-size: 0.8rem;
+        line-height: 1.45;
+    }
+    .weather-source-badge {
+        flex: 0 0 auto;
+        margin-left: auto;
+        padding: 0.28rem 0.6rem;
+        border: 1px solid rgba(15, 118, 110, 0.13);
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.78);
+        color: #37645f;
+        font-size: 0.68rem;
+        font-weight: 650;
+    }
+    .weather-location {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+        margin: 0.2rem 0 0.75rem;
+        color: #607976;
+        font-size: 0.78rem;
+    }
+    .weather-location .lucide { color: #0f766e; }
+    .weather-location strong { color: #315a55; font-weight: 650; }
+    .weather-day-card {
+        height: 100%;
+        min-height: 205px;
+        padding: 1rem;
+        border: 1px solid #dcebe8;
+        border-radius: 17px;
+        background: linear-gradient(155deg, #ffffff 0%, #f8fcfb 100%);
+        box-shadow: 0 6px 18px rgba(15, 61, 62, 0.055);
+        transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+    }
+    .weather-day-card:hover {
+        transform: translateY(-2px);
+        border-color: rgba(15, 118, 110, 0.28);
+        box-shadow: 0 12px 24px rgba(15, 61, 62, 0.09);
+    }
+    .weather-day-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.6rem;
+    }
+    .weather-day-weekday {
+        color: #244e49;
+        font-size: 0.92rem;
+        font-weight: 750;
+        text-transform: capitalize;
+    }
+    .weather-day-date {
+        margin-top: 0.12rem;
+        color: #718783;
+        font-size: 0.72rem;
+        font-variant-numeric: tabular-nums;
+    }
+    .weather-icon {
+        display: grid;
+        flex: 0 0 auto;
+        place-items: center;
+        width: 2.85rem;
+        height: 2.85rem;
+        border-radius: 15px;
+    }
+    .weather-icon-sunny { color: #ca8a04; background: #fff8df; }
+    .weather-icon-partly { color: #0e7490; background: #eaf7fb; }
+    .weather-icon-cloudy,
+    .weather-icon-fog { color: #64748b; background: #f1f5f9; }
+    .weather-icon-rain { color: #2563a6; background: #edf5ff; }
+    .weather-icon-snow { color: #5179a5; background: #eef6ff; }
+    .weather-icon-storm { color: #7054a3; background: #f4effb; }
+    .weather-condition {
+        min-height: 2.5rem;
+        margin: 0.85rem 0 0.65rem;
+        color: #48645f;
+        font-size: 0.82rem;
         font-weight: 600;
-        color: #476a6a;
+        line-height: 1.45;
     }
-    .stTabs [aria-selected="true"] {
-        background: #f0fdfa;
-        color: #0f5132 !important;
+    .weather-temperature {
+        display: flex;
+        align-items: baseline;
+        gap: 0.28rem;
+        color: #7a8f8b;
+        font-size: 0.68rem;
     }
+    .weather-temperature strong {
+        color: #123f3e;
+        font-size: 1.55rem;
+        font-weight: 750;
+        letter-spacing: -0.04em;
+        font-variant-numeric: tabular-nums;
+    }
+    .weather-temperature .weather-temp-min {
+        margin-left: 0.25rem;
+        color: #69817d;
+        font-size: 1.05rem;
+        font-weight: 650;
+    }
+    .weather-temp-separator { margin-left: 0.18rem; color: #a5b5b1; }
+    .weather-precipitation {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+        margin-top: 0.75rem;
+        padding-top: 0.65rem;
+        border-top: 1px solid #e8f0ee;
+        color: #52716f;
+        font-size: 0.73rem;
+        font-variant-numeric: tabular-nums;
+    }
+    .weather-precipitation .lucide { color: #3782ad; }
     /* Itinéraire jour par jour */
     .itinerary-summary {
         margin-bottom: 0.85rem;
@@ -1535,6 +2298,85 @@ _CSS = """
             max-width: 92%;
             border-radius: 18px 18px 5px 18px;
         }
+        .st-key-chat_thread {
+            margin: 0.55rem auto 0.75rem;
+            padding: 0.55rem;
+            border-radius: 17px;
+        }
+        .st-key-chat_welcome {
+            margin-top: 0.45rem;
+            padding: 1.15rem 1rem;
+            border-radius: 19px;
+        }
+        .assistant-welcome-layout {
+            grid-template-columns: minmax(0, 1fr) 92px;
+            gap: 0.5rem;
+            min-height: 0;
+        }
+        .assistant-welcome-copy h2 {
+            font-size: clamp(1.55rem, 7vw, 2rem);
+        }
+        .assistant-welcome-copy p {
+            margin-top: 0.55rem;
+            font-size: 0.88rem;
+        }
+        .assistant-welcome-art {
+            width: 88px;
+            height: 88px;
+        }
+        .assistant-welcome-orbit {
+            width: 54px;
+            height: 54px;
+            border-radius: 18px;
+        }
+        .assistant-welcome-orbit .lucide { width: 32px; height: 32px; }
+        .assistant-welcome-spark { width: 25px; height: 25px; border-radius: 9px; }
+        .assistant-welcome-spark-one { top: 1px; right: 0; }
+        .assistant-welcome-spark-two { bottom: 0; left: -1px; }
+        .assistant-welcome-tags { gap: 0.35rem; margin-top: 0.75rem; }
+        .assistant-welcome-tags span { font-size: 0.67rem; padding: 0.24rem 0.5rem; }
+        .st-key-chat_suggestions { margin-top: 0.65rem; }
+        .weather-hero {
+            align-items: flex-start;
+            padding: 0.85rem;
+            border-radius: 15px;
+        }
+        .weather-hero-icon { width: 2.6rem; height: 2.6rem; border-radius: 13px; }
+        .weather-hero h2 { font-size: 1.05rem; }
+        .weather-hero p { font-size: 0.74rem; }
+        .weather-source-badge { display: none; }
+        .weather-day-card { min-height: 185px; padding: 0.85rem; }
+        .st-key-chat_thread [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {
+            max-width: 92%;
+        }
+        .st-key-planning_conversation_panel {
+            padding: 0.75rem 0.65rem 0.08rem;
+            border-radius: 16px;
+        }
+        .st-key-planning_conversation_panel [data-testid="stChatMessage"] {
+            max-width: 100%;
+        }
+        .transport-intro {
+            padding: 0.85rem;
+            border-radius: 15px;
+        }
+        .st-key-planning_transport_search_form {
+            padding: 0.8rem 0.7rem 0.55rem;
+            border-radius: 15px;
+        }
+        .transport-provider-card {
+            min-height: auto;
+            padding: 0.85rem;
+        }
+        .transport-provider-card p {
+            min-height: 0;
+        }
+        .transport-query-summary .transport-query-detail {
+            margin-left: 0;
+        }
+        .planning-conversation-heading {
+            margin-top: 1.15rem;
+        }
         .planning-hero {
             padding: 1.05rem 1.1rem;
         }
@@ -1556,6 +2398,10 @@ _CSS = """
         .itinerary-day-body {
             padding: 0.75rem 0.8rem;
         }
+    }
+    @media (max-width: 520px) {
+        .assistant-welcome-layout { grid-template-columns: minmax(0, 1fr); }
+        .assistant-welcome-art { display: none; }
     }
 
     /* --- Fiche de séjour : hero, navigation par jour et timeline --- */
@@ -1982,6 +2828,52 @@ _CSS = """
         line-height: 1.6;
         color: #3f5f5d;
     }
+    .itinerary-price-row {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.35rem;
+        margin-top: 0.55rem;
+        max-width: 100%;
+    }
+    .itinerary-price-amount,
+    .itinerary-price-status {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.32rem;
+        padding: 0.22rem 0.58rem;
+        border: 1px solid transparent;
+        border-radius: 999px;
+        font-size: 0.73rem;
+        line-height: 1.3;
+    }
+    .itinerary-price-amount {
+        background: #f1f5f9;
+        color: #243b53;
+        font-variant-numeric: tabular-nums;
+    }
+    .itinerary-price-amount .lucide {
+        flex: 0 0 auto;
+        color: #52677f;
+    }
+    .itinerary-price-status {
+        font-weight: 700;
+    }
+    .itinerary-price-confirmed .itinerary-price-status {
+        background: #ecfdf5;
+        border-color: #bbf7d0;
+        color: #166534;
+    }
+    .itinerary-price-estimated .itinerary-price-status {
+        background: #fffbeb;
+        border-color: #fde68a;
+        color: #92400e;
+    }
+    .itinerary-price-unavailable .itinerary-price-status {
+        background: #f1f5f9;
+        border-color: #dbe3ec;
+        color: #52677f;
+    }
     .itinerary-meta {
         display: flex;
         flex-wrap: wrap;
@@ -2076,10 +2968,87 @@ _CSS = """
         font-size: 0.79rem;
         line-height: 1.55;
     }
+    .itinerary-travel-route {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.4rem 0.65rem;
+        color: #164e63;
+    }
+    .itinerary-travel-kind {
+        padding: 0.08rem 0.45rem;
+        border-radius: 999px;
+        background: #e0f2fe;
+        color: #075985;
+        font-size: 0.66rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.035em;
+    }
+    .itinerary-travel-kind-estimated {
+        background: #fffbeb;
+        color: #92400e;
+    }
+    .itinerary-travel-stats {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.35rem;
+        margin-top: 0.35rem;
+    }
+    .itinerary-travel-stat {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.28rem;
+        padding: 0.18rem 0.48rem;
+        border: 1px solid rgba(3, 105, 161, 0.11);
+        border-radius: 8px;
+        background: rgba(255, 255, 255, 0.75);
+        color: #164e63;
+        font-size: 0.72rem;
+        font-variant-numeric: tabular-nums;
+    }
+    .itinerary-travel-stat .lucide {
+        width: 0.75rem;
+        height: 0.75rem;
+        color: #0284c7;
+    }
+    .itinerary-travel-source {
+        margin-top: 0.28rem;
+        font-size: 0.7rem;
+    }
     .itinerary-travel-leg + .itinerary-travel-leg {
         margin-top: 0.25rem;
         padding-top: 0.25rem;
         border-top: 1px dashed rgba(3, 105, 161, 0.16);
+    }
+    .itinerary-travel-cost-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 0.15rem 0.55rem;
+        margin-top: 0.3rem;
+        padding-top: 0.35rem;
+        border-top: 1px dashed rgba(3, 105, 161, 0.16);
+    }
+    .itinerary-travel-cost-name {
+        min-width: 0;
+        color: #164e63;
+        font-size: 0.74rem;
+        overflow-wrap: anywhere;
+    }
+    .itinerary-travel-cost-row .itinerary-price-row {
+        justify-self: end;
+        margin: 0;
+    }
+    .itinerary-travel-cost-row .itinerary-price-amount,
+    .itinerary-travel-cost-row .itinerary-price-status {
+        padding: 0.16rem 0.44rem;
+        font-size: 0.68rem;
+    }
+    .itinerary-travel-retrieved {
+        grid-column: 1 / -1;
+        color: #64808a;
+        font-size: 0.66rem;
     }
     .itinerary-travel-leg a {
         color: #0f766e;
@@ -2098,6 +3067,62 @@ _CSS = """
         color: #92700c;
         font-size: 0.76rem;
         line-height: 1.5;
+    }
+    /* Organisation des jours : cartes distinctes, hiérarchie et respiration */
+    .itinerary-days {
+        gap: 1.15rem;
+        margin-top: 1rem;
+    }
+    .itinerary-day {
+        border-color: #d8e8e5;
+        box-shadow: 0 12px 30px rgba(15, 61, 62, 0.065);
+        transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+    }
+    .itinerary-day:hover {
+        border-color: rgba(15, 118, 110, 0.32);
+        box-shadow: 0 16px 36px rgba(15, 61, 62, 0.09);
+        transform: translateY(-1px);
+    }
+    .itinerary-day-head {
+        min-height: 3.6rem;
+        padding: 0.85rem 1.15rem;
+        background: linear-gradient(105deg, #eaf8f5 0%, #f7fbff 68%, #ffffff 100%);
+    }
+    .itinerary-day-body {
+        gap: 0.9rem;
+        padding: 1rem 1.15rem 1.15rem;
+    }
+    .itinerary-section {
+        min-width: 0;
+        padding: 0.8rem 0.9rem 0.9rem;
+        border: 1px solid #e5efed;
+        border-radius: 16px;
+        background: linear-gradient(180deg, #fbfefd 0%, #ffffff 100%);
+    }
+    .itinerary-section-title {
+        margin-bottom: 0.65rem;
+        color: #3f6662;
+    }
+    .itinerary-places {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+        align-items: stretch;
+        gap: 0.65rem;
+    }
+    .itinerary-places .itinerary-place {
+        height: 100%;
+        padding: 0.8rem 0.85rem;
+        background: #ffffff;
+        border-color: #e1ece9;
+        box-shadow: 0 3px 10px rgba(15, 61, 62, 0.035);
+    }
+    .itinerary-slot-content {
+        box-shadow: 0 5px 16px rgba(15, 61, 62, 0.045);
+    }
+    .itinerary-travel {
+        padding: 0.85rem 0.95rem;
+        border-color: #c8e5ef;
+        box-shadow: inset 3px 0 0 #38a3c4;
     }
     @media (max-width: 768px) {
         .itinerary-summary,
@@ -2128,7 +3153,16 @@ _CSS = """
             padding: 0.45rem 0.65rem;
         }
         .itinerary-day-body {
-            padding: 0.8rem 0.8rem 0.9rem;
+            padding: 0.8rem 0.75rem 0.9rem;
+        }
+        .itinerary-day-head {
+            padding: 0.75rem 0.8rem;
+        }
+        .itinerary-section {
+            padding: 0.7rem 0.65rem 0.75rem;
+        }
+        .itinerary-places {
+            grid-template-columns: minmax(0, 1fr);
         }
         .itinerary-slot {
             grid-template-columns: 1.9rem minmax(0, 1fr);

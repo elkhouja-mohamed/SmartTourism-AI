@@ -32,7 +32,10 @@ def test_render_response_html_formats_trip_days_as_cards():
     assert '<span class="resp-place">Jardin Majorelle</span>' in html
     assert '<span class="resp-place">Palais Bahia</span>' in html
     assert "Restaurant" in html
-    assert '<p class="resp-paragraph">Total estimé : 330 MAD</p>' in html
+    assert (
+        '<p class="resp-paragraph">Total estimé : '
+        '<strong class="resp-price">330 MAD</strong></p>'
+    ) in html
 
 
 def test_render_response_html_escapes_html_and_blocks_unsafe_links():

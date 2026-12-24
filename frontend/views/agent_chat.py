@@ -492,7 +492,13 @@ def _render_structured_extras(details: dict[str, Any], *, key: str) -> None:
             )
 
 
-def _render_message(message: dict[str, Any], *, index: int = 0) -> None:
+def _render_message(
+    message: dict[str, Any],
+    *,
+    index: int = 0,
+    show_place_cards: bool = True,
+    show_structured_extras: bool = True,
+) -> None:
     """Affiche un message utilisateur ou assistant dans une bulle dédiée."""
     role = str(message.get("role") or "assistant")
     content = str(message.get("content") or "")
@@ -507,7 +513,7 @@ def _render_message(message: dict[str, Any], *, index: int = 0) -> None:
         details = raw_details if isinstance(raw_details, dict) else {}
         body, inline_sources = _split_inline_sources(content)
         places = details.get("places") or []
-        if isinstance(places, list) and places:
+        if show_place_cards and isinstance(places, list) and places:
             body = _without_card_repetitions(body, places)
         sources = _collect_sources(details, inline_sources)
         message_id = message.get("id")
@@ -519,7 +525,7 @@ def _render_message(message: dict[str, Any], *, index: int = 0) -> None:
                 f'<div class="resp-content">{render_response_html(body)}</div>',
                 unsafe_allow_html=True,
             )
-        if isinstance(places, list) and places:
+        if show_place_cards and isinstance(places, list) and places:
             _render_place_cards(places)
         elif not content.strip():
             st.warning("La réponse de l'agent est vide.")
@@ -538,21 +544,30 @@ def _render_message(message: dict[str, Any], *, index: int = 0) -> None:
                     _render_details_popover(details, key=f"details_{message_key}")
                 if body.strip():
                     copy_button(body, key=f"copy_message_{message_key}")
-        _render_structured_extras(details, key=message_key)
+        if show_structured_extras:
+            _render_structured_extras(details, key=message_key)
 
 
 def _render_welcome() -> None:
     """Affiche le message d'accueil et les suggestions de questions."""
     with st.container(border=True, key="chat_welcome"):
         st.markdown(
-            f'<h3 class="section-heading">{lucide_icon("bot", size=22)}'
-            "<span>Bienvenue dans votre assistant de voyage</span></h3>",
+            '<div class="assistant-welcome-layout">'
+            '<div class="assistant-welcome-copy">'
+            '<div class="assistant-welcome-kicker">'
+            f'{lucide_icon("sparkles", size=14)}<span>Votre compagnon de voyage</span></div>'
+            '<h2>Votre prochain voyage commence ici.</h2>'
+            '<p>Découvrez des lieux, imaginez un itinéraire ou préparez votre budget. '
+            'Posez votre question simplement : je vous accompagne étape par étape.</p>'
+            '<div class="assistant-welcome-tags">'
+            '<span>Destinations</span><span>Itinéraires</span><span>Budgets</span>'
+            '</div></div>'
+            '<div class="assistant-welcome-art" aria-hidden="true">'
+            f'<span class="assistant-welcome-orbit">{lucide_icon("compass", size=50)}</span>'
+            f'<span class="assistant-welcome-spark assistant-welcome-spark-one">{lucide_icon("sparkles", size=16)}</span>'
+            f'<span class="assistant-welcome-spark assistant-welcome-spark-two">{lucide_icon("map-pin", size=17)}</span>'
+            '</div></div>',
             unsafe_allow_html=True,
-        )
-        st.write(
-            "Posez votre question comme dans une conversation : lieux à visiter, "
-            "itinéraire de séjour, restaurants ou estimation de budget. "
-            "Je garde le contexte de nos échanges."
         )
 
     suggestion_key = "suggestion_choice"
@@ -565,16 +580,22 @@ def _render_welcome() -> None:
             st.session_state["pending_prompt"] = SUGGESTIONS.get(selected, selected)
             st.session_state[suggestion_key] = None
 
-    st.caption("Essayez une question :")
-    st.pills(
-        "Exemples de questions touristiques",
-        options=list(SUGGESTIONS),
-        key=suggestion_key,
-        label_visibility="collapsed",
-        width="stretch",
-        wrap=True,
-        on_change=_on_suggestion_change,
-    )
+    with st.container(key="chat_suggestions"):
+        st.markdown(
+            '<div class="assistant-suggestions-heading">'
+            f'{lucide_icon("lightbulb", size=15)}'
+            '<span>Quelques idées pour commencer</span></div>',
+            unsafe_allow_html=True,
+        )
+        st.pills(
+            "Exemples de questions touristiques",
+            options=list(SUGGESTIONS),
+            key=suggestion_key,
+            label_visibility="collapsed",
+            width="stretch",
+            wrap=True,
+            on_change=_on_suggestion_change,
+        )
 
 
 def _send_prompt(
