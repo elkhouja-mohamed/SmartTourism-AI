@@ -1,0 +1,785 @@
+"""Connecteurs tarifaires officiels et traçabilité des prix.
+
+Deux connecteurs sont fournis, sans jamais inventer de tarif :
+
+1. **Flux tarifaires officiels** configurés via ``OFFICIAL_TARIFF_FEEDS``
+   (URLs HTTP(S) ou fichiers locaux JSON/CSV). Chaque entrée doit fournir un
+   prix et l'URL de sa source officielle ; elle est mise en cache.
+2. **Sites officiels** : pour un lieu dont le prix est absent, lecture des
+   offres structurées JSON-LD (schema.org ``Offer``) ou balises meta
+   ``product:price:amount`` de son site ``website``.
+
+Les devises ne sont jamais converties faute de taux de change fourni par une
+source officielle : un tarif dans une autre devise est ignoré.
+"""
+
+from __future__ import annotations
+
+import csv
+import ipaddress
+import json
+import re
+import threading
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+from urllib.parse import urlparse
+
+import httpx
+from loguru import logger
+from pydantic import BaseModel
+
+from backend.core.config import get_settings
+from tools.budget import normalize_currency, parse_price
+from tools.normalization import normalize_name_key
+
+Reliability = Literal[
+    "official",
+    "official_website",
+    "open_data",
+    "declared",
+    "unverified",
+    "free_mode",
+]
+
+_ALLOWED_UNITS = {"per_trip": 1.0, "per_km": None, "per_person": 1.0}
+_FREE_VALUES = {"gratuit", "gratuite", "free", "libre"}
+_FEED_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_WEBSITE_CACHE: dict[str, tuple[float, TariffQuote | None]] = {}
+_CACHE_LOCK = threading.Lock()
+
+
+class TariffQuote(BaseModel):
+    """Tarif sourcé et vérifiable issu d'un connecteur officiel."""
+
+    item_name: str | None = None
+    category: str | None = None
+    amount: float
+    currency: str
+    source_name: str
+    source_url: str
+    retrieved_at: datetime
+    reliability: Reliability = "official"
+    is_official: bool = True
+    provider: str = "official_feed"
+    unit: str | None = None
+    raw_price: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return self.model_dump(mode="json")
+
+
+def reset_tariff_state() -> None:
+    """Vide les caches de tarifs officiels (utile aux tests)."""
+    with _CACHE_LOCK:
+        _FEED_CACHE.clear()
+        _WEBSITE_CACHE.clear()
+
+
+def _normalize_text(value: Any) -> str:
+    return normalize_name_key(str(value or ""))
+
+
+def _has_price(value: Any) -> bool:
+    """Indique si une valeur de prix exploitable est renseignée (0 compris)."""
+    return value is not None and str(value).strip() != ""
+
+
+def _is_free_value(value: Any) -> bool:
+    return str(value or "").strip().lower() in _FREE_VALUES
+
+
+def _explicit_price_currency(
+    raw_price: Any,
+    declared_currency: Any = None,
+) -> str | None:
+    """Retourne la devise explicitement fournie, sans en inventer une par défaut."""
+    if declared_currency not in (None, ""):
+        normalized = normalize_currency(str(declared_currency))
+        if normalized:
+            return normalized
+    if isinstance(raw_price, str):
+        match = re.fullmatch(
+            r"\s*(\d+(?:[.,]\d+)?)\s*([A-Za-z€$]{1,6})\s*",
+            raw_price,
+        )
+        if match:
+            return normalize_currency(match.group(2))
+    return None
+
+
+def _is_safe_public_url(value: Any) -> bool:
+    return is_safe_public_url(value)
+
+
+def is_safe_public_url(value: Any) -> bool:
+    """N'accepte que des URL http(s) publiques (évite les accès locaux)."""
+    if not isinstance(value, str):
+        return False
+    url = value.strip()
+    if not url:
+        return False
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return False
+    hostname = (parsed.hostname or "").strip().lower()
+    if not hostname or hostname in {"localhost", "localhost.localdomain"}:
+        return False
+    try:
+        address = ipaddress.ip_address(hostname)
+        if not address.is_global:
+            return False
+    except ValueError:
+        pass
+    return True
+
+
+def _split_feeds(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    parts = re.split(r"[\n,]+", str(raw))
+    return [part.strip() for part in parts if part.strip()]
+
+
+def _parse_entry(
+    entry: dict[str, Any],
+    *,
+    fallback_source_name: str = "Flux tarifaire officiel",
+) -> dict[str, Any] | None:
+    if not isinstance(entry, dict):
+        return None
+    normalized = {str(key).strip().lower(): value for key, value in entry.items()}
+    name = str(normalized.get("name") or normalized.get("item") or "").strip()
+    raw_price = normalized.get("price")
+    if raw_price is None:
+        raw_price = normalized.get("amount")
+    if raw_price is None or str(raw_price).strip() == "" or not name:
+        return None
+    source_url = str(
+        normalized.get("source_url")
+        or normalized.get("url")
+        or normalized.get("official_url")
+        or ""
+    ).strip()
+    if not is_safe_public_url(source_url):
+        return None
+    validity = normalized.get("valid_until")
+    if validity:
+        try:
+            valid_until = datetime.fromisoformat(str(validity))
+            if valid_until.tzinfo is None:
+                valid_until = valid_until.replace(tzinfo=UTC)
+            if valid_until < datetime.now(UTC):
+                return None
+        except ValueError:
+            pass
+    declared_currency = (
+        normalized.get("currency")
+        or normalized.get("price_currency")
+        or None
+    )
+    currency = _explicit_price_currency(raw_price, declared_currency)
+    if currency is None and not _is_free_value(raw_price):
+        return None
+    mode = str(normalized.get("mode") or normalized.get("travel_mode") or "").strip()
+    if mode:
+        aliases = {
+            "walking": "foot",
+            "walk": "foot",
+            "à pied": "foot",
+            "a pied": "foot",
+            "pied": "foot",
+            "bike": "bike",
+            "bicycle": "bike",
+            "cycling": "bike",
+            "vélo": "bike",
+            "velo": "bike",
+            "car": "car",
+            "driving": "car",
+            "voiture": "car",
+            "taxi": "car",
+            "bus": "bus",
+            "train": "train",
+        }
+        mode = aliases.get(mode.lower(), mode.lower())
+    return {
+        "name": name,
+        "name_key": _normalize_text(name),
+        "raw_price": str(raw_price).strip(),
+        "currency": currency,
+        "category": str(normalized.get("category") or "").strip() or None,
+        "destination": str(normalized.get("destination") or "").strip() or None,
+        "destination_key": _normalize_text(normalized.get("destination")),
+        "source_name": str(
+            normalized.get("source_name") or fallback_source_name
+        ).strip(),
+        "source_url": source_url,
+        "retrieved_at": str(normalized.get("retrieved_at") or "").strip() or None,
+        "reliability": str(normalized.get("reliability") or "official"),
+        "mode": mode or None,
+        "unit": str(normalized.get("unit") or "").strip().lower() or None,
+        "notes": str(normalized.get("notes") or "").strip() or None,
+    }
+
+
+def _load_feed_payload(location: str, timeout: float) -> Any:
+    if is_safe_public_url(location):
+        settings = get_settings()
+        response = httpx.get(
+            location,
+            timeout=timeout,
+            follow_redirects=True,
+            headers={
+                "User-Agent": settings.nominatim_user_agent,
+                "Accept": "application/json, text/csv;q=0.9, */*;q=0.5",
+            },
+        )
+        response.raise_for_status()
+        text = response.text
+    else:
+        path = Path(location).expanduser()
+        if not path.is_file():
+            return None
+        text = path.read_text(encoding="utf-8-sig")
+    stripped = text.lstrip()
+    if not stripped:
+        return None
+    if stripped[0] in "[{":
+        return json.loads(stripped)
+    return list(csv.DictReader(stripped.splitlines()))
+
+
+def _extract_raw_entries(payload: Any) -> list[dict[str, Any]]:
+    if isinstance(payload, list):
+        return [item for item in payload if isinstance(item, dict)]
+    if isinstance(payload, dict):
+        for key in ("tariffs", "items", "entries", "data", "results"):
+            value = payload.get(key)
+            if isinstance(value, list):
+                return [item for item in value if isinstance(item, dict)]
+        return [payload]
+    return []
+
+
+def _get_feed_entries() -> list[dict[str, Any]]:
+    settings = get_settings()
+    if not settings.official_tariffs_enabled:
+        return []
+    feeds = _split_feeds(settings.official_tariff_feeds)
+    if not feeds:
+        return []
+    cache_key = "|".join(feeds)
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        cached = _FEED_CACHE.get(cache_key)
+        if cached and cached[0] > now:
+            return cached[1]
+
+    entries: list[dict[str, Any]] = []
+    for location in feeds:
+        try:
+            payload = _load_feed_payload(
+                location,
+                settings.official_tariff_timeout_seconds,
+            )
+        except Exception as exc:  # noqa: BLE001 - un flux en panne ne bloque pas
+            logger.warning("Flux tarifaire officiel indisponible '{}': {}", location, exc)
+            continue
+        for raw_entry in _extract_raw_entries(payload):
+            parsed = _parse_entry(raw_entry)
+            if parsed is not None:
+                entries.append(parsed)
+
+    with _CACHE_LOCK:
+        _FEED_CACHE[cache_key] = (
+            time.monotonic() + settings.official_tariff_cache_ttl_seconds,
+            entries,
+        )
+    return entries
+
+
+def _quote_from_entry(
+    entry: dict[str, Any],
+    *,
+    currency: str,
+    item_name: str | None = None,
+) -> TariffQuote | None:
+    target_currency = normalize_currency(currency) or "EUR"
+    amount, quote_currency, convertible = parse_price(
+        entry["raw_price"],
+        item_currency=entry.get("currency"),
+        target_currency=target_currency,
+    )
+    if amount is None or not convertible or amount < 0:
+        return None
+    final_currency = quote_currency or target_currency
+    if final_currency != target_currency:
+        return None
+    retrieved_at = datetime.now(UTC)
+    if entry.get("retrieved_at"):
+        try:
+            parsed_at = datetime.fromisoformat(str(entry["retrieved_at"]))
+            retrieved_at = (
+                parsed_at.replace(tzinfo=UTC)
+                if parsed_at.tzinfo is None
+                else parsed_at
+            )
+        except ValueError:
+            pass
+    reliability = entry.get("reliability") or "official"
+    if reliability not in {
+        "official",
+        "official_website",
+        "open_data",
+        "declared",
+        "unverified",
+    }:
+        reliability = "official"
+    return TariffQuote(
+        item_name=item_name or entry["name"],
+        category=entry.get("category"),
+        amount=round(float(amount), 2),
+        currency=final_currency,
+        source_name=entry["source_name"],
+        source_url=entry["source_url"],
+        retrieved_at=retrieved_at,
+        reliability=reliability,
+        is_official=reliability in {"official", "official_website"},
+        provider="official_feed",
+        unit=entry.get("unit"),
+        raw_price=entry.get("raw_price"),
+    )
+
+
+def lookup_official_tariff(
+    name: str,
+    *,
+    destination: str | None = None,
+    category: str | None = None,
+    currency: str = "EUR",
+) -> TariffQuote | None:
+    """Cherche un tarif dans les flux officiels configurés (sans invention)."""
+    name_key = _normalize_text(name)
+    destination_key = _normalize_text(destination)
+    category_key = _normalize_text(category)
+    if not name_key:
+        return None
+    for entry in _get_feed_entries():
+        if entry.get("category") and str(entry["category"]).lower() == "transport":
+            continue
+        entry_name = entry["name_key"]
+        if not entry_name:
+            continue
+        if not (
+            entry_name == name_key
+            or (len(entry_name) >= 4 and entry_name in name_key)
+            or (len(name_key) >= 4 and name_key in entry_name)
+        ):
+            continue
+        if entry.get("destination_key") and destination_key and (
+            entry["destination_key"] not in destination_key
+            and destination_key not in entry["destination_key"]
+        ):
+            continue
+        if entry.get("destination_key") and not destination_key:
+            continue
+        if category_key and entry.get("category"):
+            entry_category = _normalize_text(entry["category"])
+            if (
+                entry_category
+                and entry_category != category_key
+                and entry_category not in category_key
+                and category_key not in entry_category
+            ):
+                # Accepter les catégories proches (museum/attraction...)
+                continue
+        quote = _quote_from_entry(entry, currency=currency, item_name=name)
+        if quote is not None and quote.reliability in {"official", "official_website"}:
+            return quote
+    return None
+
+
+def _jsonld_price_candidates(payload: Any) -> list[dict[str, Any]]:
+    candidates: list[dict[str, Any]] = []
+    if isinstance(payload, list):
+        for item in payload:
+            candidates.extend(_jsonld_price_candidates(item))
+        return candidates
+    if not isinstance(payload, dict):
+        return candidates
+    price = payload.get("price")
+    if price is None:
+        price = payload.get("lowPrice")
+    if price is not None and not isinstance(price, (dict, list)):
+        candidates.append(
+            {
+                "name": payload.get("name"),
+                "price": price,
+                "currency": payload.get("priceCurrency"),
+            }
+        )
+    for key in ("offers", "makesOffer", "hasOfferCatalog", "itemListElement", "mainEntity"):
+        if key in payload:
+            candidates.extend(_jsonld_price_candidates(payload[key]))
+    return candidates
+
+
+_META_PRICE_RE = re.compile(
+    r"<meta\b[^>]*?(?:property|name|itemprop)=[\"']"
+    r"(?:product:price:amount|og:price:amount|price)[\"'][^>]*?>",
+    re.IGNORECASE | re.DOTALL,
+)
+_META_CONTENT_RE = re.compile(r"content=[\"']([^\"']+)[\"']", re.IGNORECASE)
+_META_CURRENCY_RE = re.compile(
+    r"<meta\b[^>]*?(?:property|name|itemprop)=[\"']"
+    r"(?:product:price:currency|og:price:currency|priceCurrency)[\"'][^>]*?>",
+    re.IGNORECASE | re.DOTALL,
+)
+_SCRIPT_JSONLD_RE = re.compile(
+    r"<script\b[^>]*type=[\"']application/ld\+json[\"'][^>]*>(.*?)</script>",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _parse_website_offers(
+    text: str,
+    *,
+    currency: str,
+) -> tuple[float, str] | None:
+    target_currency = normalize_currency(currency) or "EUR"
+    candidates: list[dict[str, Any]] = []
+    for block in _SCRIPT_JSONLD_RE.findall(text or ""):
+        try:
+            payload = json.loads(block.strip())
+        except (json.JSONDecodeError, TypeError):
+            continue
+        candidates.extend(_jsonld_price_candidates(payload))
+
+    meta_currency_match = _META_CURRENCY_RE.search(text or "")
+    meta_currency = None
+    if meta_currency_match:
+        content = _META_CONTENT_RE.search(meta_currency_match.group(0))
+        if content:
+            meta_currency = content.group(1).strip()
+    for tag in _META_PRICE_RE.findall(text or ""):
+        content = _META_CONTENT_RE.search(tag)
+        if content:
+            candidates.append(
+                {"price": content.group(1).strip(), "currency": meta_currency}
+            )
+
+    for candidate in candidates:
+        raw_price = candidate.get("price")
+        if raw_price is None:
+            continue
+        item_currency = candidate.get("currency")
+        explicit_currency = _explicit_price_currency(raw_price, item_currency)
+        if explicit_currency is None and not _is_free_value(raw_price):
+            continue
+        amount, detected_currency, convertible = parse_price(
+            raw_price,
+            item_currency=str(explicit_currency) if explicit_currency else None,
+            target_currency=target_currency,
+        )
+        if amount is None or not convertible or amount < 0:
+            continue
+        final_currency = detected_currency or target_currency
+        if final_currency != target_currency:
+            continue
+        return round(float(amount), 2), final_currency
+    return None
+
+
+def find_website_offer(
+    place: dict[str, Any],
+    *,
+    currency: str,
+) -> TariffQuote | None:
+    """Lit une offre tarifaire structurée sur le site officiel d'un lieu."""
+    settings = get_settings()
+    if not settings.official_tariffs_enabled:
+        return None
+    website = place.get("website")
+    if not is_safe_public_url(website):
+        return None
+    url = str(website).strip()
+    now = time.monotonic()
+    cache_key = f"{url}|{normalize_currency(currency) or 'EUR'}"
+    with _CACHE_LOCK:
+        cached = _WEBSITE_CACHE.get(cache_key)
+        if cached and cached[0] > now:
+            return cached[1]
+
+    quote: TariffQuote | None = None
+    try:
+        response = httpx.get(
+            url,
+            timeout=settings.official_tariff_timeout_seconds,
+            follow_redirects=True,
+            headers={
+                "User-Agent": settings.nominatim_user_agent,
+                "Accept": "text/html,application/xhtml+xml",
+            },
+        )
+        response.raise_for_status()
+        parsed = _parse_website_offers(response.text, currency=currency)
+        if parsed is not None:
+            amount, detected_currency = parsed
+            final_url = str(getattr(response, "url", None) or url)
+            if not is_safe_public_url(final_url):
+                final_url = url
+            hostname = urlparse(final_url).hostname or urlparse(url).hostname or ""
+            quote = TariffQuote(
+                item_name=str(place.get("name") or "") or None,
+                category=str(place.get("category") or "") or None,
+                amount=amount,
+                currency=detected_currency,
+                source_name=hostname or "Site officiel",
+                source_url=final_url,
+                retrieved_at=datetime.now(UTC),
+                reliability="official_website",
+                is_official=True,
+                provider="official_website",
+                raw_price=str(amount),
+            )
+    except Exception as exc:  # noqa: BLE001 - un site en panne ne bloque pas
+        logger.warning("Lecture du tarif officiel impossible '{}': {}", url, exc)
+
+    with _CACHE_LOCK:
+        _WEBSITE_CACHE[cache_key] = (
+            time.monotonic() + settings.official_tariff_cache_ttl_seconds,
+            quote,
+        )
+    return quote
+
+
+def annotate_price_provenance(
+    place: dict[str, Any],
+    *,
+    reliability: str | None = None,
+) -> dict[str, Any]:
+    """Complète les champs de traçabilité d'un prix déjà déclaré par la source."""
+    if not isinstance(place, dict):
+        return {}
+    enriched = dict(place)
+    if not _has_price(enriched.get("price")):
+        return enriched
+    source_url = enriched.get("price_source_url") or enriched.get("source_url")
+    source_name = (
+        enriched.get("price_source_name")
+        or enriched.get("source_name")
+        or enriched.get("source")
+    )
+    if not enriched.get("price_source_url") and source_url:
+        enriched["price_source_url"] = source_url
+    if not enriched.get("price_source_name") and source_name:
+        enriched["price_source_name"] = source_name
+    if not enriched.get("price_retrieved_at") and enriched.get("retrieved_at"):
+        enriched["price_retrieved_at"] = enriched["retrieved_at"]
+    if not enriched.get("price_source"):
+        enriched["price_source"] = "source_declared"
+    if not enriched.get("price_reliability"):
+        if reliability:
+            enriched["price_reliability"] = reliability
+        elif not source_url:
+            enriched["price_reliability"] = "unverified"
+        elif "openstreetmap.org" in str(source_url):
+            enriched["price_reliability"] = "open_data"
+        else:
+            enriched["price_reliability"] = "declared"
+    return enriched
+
+
+def _apply_quote(place: dict[str, Any], quote: TariffQuote) -> dict[str, Any]:
+    enriched = dict(place)
+    amount_text = f"{quote.amount:g} {quote.currency}"
+    enriched.update(
+        {
+            "price": amount_text,
+            "price_currency": quote.currency,
+            "price_source": quote.provider,
+            "price_source_name": quote.source_name,
+            "price_source_url": quote.source_url,
+            "price_retrieved_at": quote.retrieved_at.isoformat(),
+            "price_reliability": quote.reliability,
+        }
+    )
+    return enriched
+
+
+def enrich_place_with_official_tariff(
+    place: dict[str, Any],
+    *,
+    destination: str,
+    currency: str,
+    allow_website: bool = True,
+) -> dict[str, Any]:
+    """Ajoute un tarif officiel traçable à un lieu, prioritairement au flux."""
+    if not isinstance(place, dict):
+        return {}
+    enriched = annotate_price_provenance(place)
+    name = str(enriched.get("name") or "").strip()
+    if not name:
+        return enriched
+
+    existing_official = (
+        _has_price(enriched.get("price"))
+        and enriched.get("price_reliability") in {"official", "official_website"}
+    )
+    feed_quote = lookup_official_tariff(
+        name,
+        destination=destination,
+        category=enriched.get("category"),
+        currency=currency,
+    )
+    if (
+        feed_quote is not None
+        and feed_quote.reliability == "official"
+        and not existing_official
+    ):
+        return _apply_quote(enriched, feed_quote)
+
+    if _has_price(enriched.get("price")):
+        return enriched
+    if not allow_website:
+        return enriched
+    website_quote = find_website_offer(enriched, currency=currency)
+    if website_quote is not None:
+        return _apply_quote(enriched, website_quote)
+    return enriched
+
+
+def enrich_program_with_official_tariffs(
+    program: dict[str, Any],
+    *,
+    destination: str,
+    currency: str,
+) -> dict[str, Any]:
+    """Parcourt les lieux d'un programme et complète les prix officiels manquants."""
+    if not isinstance(program, dict):
+        return {}
+    settings = get_settings()
+    if not settings.official_tariffs_enabled:
+        return program
+    max_website_lookups = max(0, int(settings.official_tariff_max_lookups or 0))
+    website_lookups = 0
+    enriched_program = dict(program)
+    items: list[dict[str, Any]] = []
+    for day in program.get("items") or []:
+        if not isinstance(day, dict):
+            continue
+        day_copy = dict(day)
+        for key in ("places", "restaurant", "accommodation", "activity"):
+            value = day_copy.get(key)
+            if key == "places" and isinstance(value, list):
+                new_places = []
+                for place in value:
+                    if not isinstance(place, dict):
+                        new_places.append(place)
+                        continue
+                    needs_website = bool(
+                        not _has_price(place.get("price")) and place.get("website")
+                    )
+                    allow_website = website_lookups < max_website_lookups
+                    enriched_place = enrich_place_with_official_tariff(
+                        place,
+                        destination=destination,
+                        currency=currency,
+                        allow_website=allow_website,
+                    )
+                    if needs_website and allow_website:
+                        website_lookups += 1
+                    new_places.append(enriched_place)
+                day_copy["places"] = new_places
+            elif isinstance(value, dict):
+                needs_website = bool(
+                    not _has_price(value.get("price")) and value.get("website")
+                )
+                allow_website = website_lookups < max_website_lookups
+                enriched_item = enrich_place_with_official_tariff(
+                    value,
+                    destination=destination,
+                    currency=currency,
+                    allow_website=allow_website,
+                )
+                if needs_website and allow_website:
+                    website_lookups += 1
+                day_copy[key] = enriched_item
+        items.append(day_copy)
+    enriched_program["items"] = items
+    return enriched_program
+
+
+def resolve_transport_cost(
+    leg: dict[str, Any],
+    *,
+    destination: str,
+    currency: str,
+) -> dict[str, Any] | None:
+    """Retourne un coût de transport officiel/documenté pour un trajet.
+
+    - marche à pied : coût nul explicite (mode sans frais) ;
+    - autres modes : uniquement si un tarif officiel configuré correspond au
+      mode et à la destination (``per_trip``, ``per_km`` ou ``per_person``).
+      Sinon ``None`` : aucun coût n'est inventé.
+    """
+    mode = str(leg.get("mode") or "foot").lower()
+    target_currency = normalize_currency(currency) or "EUR"
+    if mode == "foot":
+        return {
+            "amount": 0.0,
+            "currency": target_currency,
+            "price_source": "free_mode",
+            "price_source_name": "Déplacement à pied",
+            "price_source_url": None,
+            "price_reliability": "free_mode",
+            "note": "Mode piéton sans frais de transport.",
+        }
+
+    destination_key = _normalize_text(destination)
+    for entry in _get_feed_entries():
+        entry_category = _normalize_text(entry.get("category"))
+        if entry_category and "transport" not in entry_category:
+            continue
+        if not entry_category and not entry.get("mode"):
+            continue
+        entry_mode = entry.get("mode")
+        if entry_mode and entry_mode != mode:
+            continue
+        if entry.get("destination_key") and destination_key and (
+            entry["destination_key"] not in destination_key
+            and destination_key not in entry["destination_key"]
+        ):
+            continue
+        if entry.get("destination_key") and not destination_key:
+            continue
+        unit = entry.get("unit") or "per_trip"
+        if unit not in _ALLOWED_UNITS:
+            continue
+        quote = _quote_from_entry(entry, currency=target_currency)
+        if quote is None or quote.reliability not in {"official", "official_website"}:
+            continue
+        amount = quote.amount
+        if unit == "per_km":
+            distance_km = leg.get("distance_km")
+            if distance_km is None:
+                continue
+            amount = amount * float(distance_km)
+        elif unit == "per_person":
+            amount = amount * 1.0
+        if amount < 0:
+            continue
+        return {
+            "amount": round(float(amount), 2),
+            "currency": quote.currency,
+            "price_source": "official_tariff",
+            "price_source_name": quote.source_name,
+            "price_source_url": quote.source_url,
+            "price_reliability": quote.reliability,
+            "note": f"Tarif officiel ({unit}).",
+        }
+    return None
