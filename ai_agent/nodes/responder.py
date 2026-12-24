@@ -92,6 +92,17 @@ def format_program(program: dict[str, Any] | None) -> str:
             item = day.get(key)
             if isinstance(item, dict) and item.get("name"):
                 parts.append(f"{label}: {item['name']}")
+        distance = day.get("travel_distance_km")
+        duration = day.get("travel_duration_minutes")
+        if distance or duration:
+            details = []
+            if distance:
+                details.append(f"{float(distance):g} km")
+            if duration:
+                details.append(f"{float(duration):g} min")
+            mode = (day.get("travel_legs") or [{}])[0].get("mode") if day.get("travel_legs") else None
+            suffix = f" ({mode})" if mode else ""
+            parts.append("déplacements: " + " / ".join(details) + suffix)
         lines.append(f"Jour {day.get('day')} : " + " | ".join(parts))
     return "\n".join(lines)
 
@@ -190,12 +201,45 @@ def _format_budget_alternatives(state: AgentState) -> list[str]:
     alternatives = state.get("budget_alternatives") or {}
     if not isinstance(alternatives, dict) or not alternatives.get("needed"):
         return []
-    lines = ["Alternatives proposées :"]
-    for alternative in alternatives.get("alternatives") or []:
-        if isinstance(alternative, dict):
+    lines: list[str] = []
+    if alternatives.get("applied"):
+        changes = [
+            change
+            for change in (alternatives.get("changes") or [])
+            if isinstance(change, dict)
+        ]
+        currency = str(alternatives.get("currency") or "")
+        savings = alternatives.get("estimated_savings")
+        header = f"Optimisation automatique appliquée : {len(changes)} changement(s)"
+        if savings is not None:
+            header += f", économie estimée {float(savings):g} {currency}".rstrip()
+        lines.append(header)
+        for change in changes:
+            day = change.get("day")
+            slot = change.get("slot") or "élément"
+            previous = change.get("previous") or "aucun"
+            replacement = change.get("new") or "supprimé"
+            prefix = f"Jour {day} : " if day is not None else "• "
+            lines.append(f"{prefix}{slot} {previous} → {replacement}")
+    proposals = [
+        alternative
+        for alternative in (alternatives.get("alternatives") or [])
+        if isinstance(alternative, dict)
+    ]
+    if proposals:
+        if lines:
+            lines.append("Pistes complémentaires :")
+        else:
+            lines.append("Alternatives proposées :")
+        for alternative in proposals:
             day = alternative.get("day")
             prefix = f"Jour {day} : " if day is not None else "• "
-            lines.append(prefix + str(alternative.get("description") or alternative.get("action")))
+            lines.append(
+                prefix
+                + str(
+                    alternative.get("description") or alternative.get("action")
+                )
+            )
     return lines
 
 
@@ -215,12 +259,16 @@ def _fallback_budget(state: AgentState) -> str:
         daily_lodging = 60.0
         daily_food = 30.0
         daily_activities = 20.0
-        total = (daily_lodging + daily_food + daily_activities) * days
+        daily_transport = 10.0
+        total = (
+            daily_lodging + daily_food + daily_activities + daily_transport
+        ) * days
         lines.extend(
             [
                 f"• Hébergement : {daily_lodging * days:.0f}",
                 f"• Repas : {daily_food * days:.0f}",
                 f"• Activités : {daily_activities * days:.0f}",
+                f"• Transport local : {daily_transport * days:.0f}",
                 f"• Total estimé : {total:.0f}",
                 "Ces montants sont des ordres de grandeur, hors transport international.",
             ]
@@ -374,6 +422,21 @@ def _source_places(state: AgentState) -> list[dict[str, Any]]:
         program = state.get("program")
         if isinstance(program, dict):
             places.extend(program_items(program))
+            for source in (
+                (program.get("travel_summary") or {}).get("sources") or []
+            ):
+                if not isinstance(source, dict):
+                    continue
+                url = source.get("url")
+                if not isinstance(url, str) or not url:
+                    continue
+                places.append(
+                    {
+                        "name": "Itinéraire",
+                        "source_name": source.get("name") or "Routage",
+                        "source_url": url,
+                    }
+                )
     return places
 
 

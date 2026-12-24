@@ -71,3 +71,29 @@ def fake_tools(monkeypatch):
         monkeypatch.setattr(tool_executor, tool, make_fake(tool))
 
     return catalog
+
+@pytest.fixture(autouse=True)
+def _reset_shared_caches():
+    """Isole chaque test des caches mémoire partagés entre appels."""
+    from tools import geocoding, overpass, routing, tariffs
+
+    geocoding.clear_geocode_cache()
+    overpass.reset_overpass_state()
+    routing.reset_routing_state()
+    tariffs.reset_tariff_state()
+    yield
+    geocoding.clear_geocode_cache()
+    overpass.reset_overpass_state()
+    routing.reset_routing_state()
+    tariffs.reset_tariff_state()
+
+
+@pytest.fixture(autouse=True)
+def _disable_external_routing(monkeypatch):
+    """Empêche tout appel réseau OSRM pendant les tests hors routage dédié."""
+    from tools import routing
+
+    settings = routing.get_settings()
+    if settings.routing_enabled:
+        offline = settings.model_copy(update={"routing_enabled": False})
+        monkeypatch.setattr(routing, "get_settings", lambda: offline)

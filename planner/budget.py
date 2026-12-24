@@ -8,7 +8,7 @@ from typing import Any
 
 from tools.budget import calculate_trip_budget
 
-_BREAKDOWN_KEYS = ("lodging", "food", "activities", "other")
+_BREAKDOWN_KEYS = ("lodging", "food", "activities", "transport", "other")
 
 _CATEGORY_ALIASES: dict[str, tuple[str, ...]] = {
     "lodging": (
@@ -39,6 +39,33 @@ _CATEGORY_ALIASES: dict[str, tuple[str, ...]] = {
         "snack",
         "fast food",
         "bar",
+    ),
+    "transport": (
+        "transport",
+        "taxi",
+        "bus",
+        "train",
+        "metro",
+        "tram",
+        "voiture",
+        "car rental",
+        "location voiture",
+        "carburant",
+        "fuel",
+        "essence",
+        "gasoil",
+        "parking",
+        "peage",
+        "péage",
+        "ferry",
+        "bateau",
+        "navette",
+        "shuttle",
+        "avion",
+        "vol",
+        "flight",
+        "uber",
+        "careem",
     ),
     "activities": (
         "museum",

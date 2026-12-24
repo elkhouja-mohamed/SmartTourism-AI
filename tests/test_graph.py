@@ -405,3 +405,177 @@ def test_graph_modification_without_program_asks_for_precision():
     assert state["clarification_needed"] is True
     assert state["clarification_reason"] == "no_program"
     assert "pas encore de programme" in state["response"]
+
+
+def test_graph_planning_auto_optimizes_over_budget_with_travel_breakdown(
+    monkeypatch,
+):
+    from datetime import UTC, datetime
+
+    from ai_agent.nodes import tool_executor as tool_executor_module
+
+    def place(
+        name,
+        category,
+        latitude,
+        longitude,
+        price,
+        source_url,
+    ):
+        return Place(
+            name=name,
+            category=category,
+            latitude=latitude,
+            longitude=longitude,
+            city="Marrakech",
+            price=price,
+            price_currency="MAD",
+            source_name="Office officiel du tourisme",
+            source_url=source_url,
+        )
+
+    results = {
+        "search_tourist_places": [
+            place(
+                "Palais payant",
+                "attraction",
+                31.631,
+                -8.001,
+                "150 MAD",
+                "https://tourisme.gov.ma/palais",
+            ),
+            place(
+                "Jardin gratuit",
+                "leisure",
+                31.632,
+                -8.002,
+                "Gratuit",
+                "https://tourisme.gov.ma/jardin",
+            ),
+        ],
+        "search_restaurants": [
+            place(
+                "Resto cher",
+                "restaurant",
+                31.633,
+                -8.003,
+                "200 MAD",
+                "https://tourisme.gov.ma/resto-cher",
+            ),
+            place(
+                "Resto pas cher",
+                "restaurant",
+                31.634,
+                -8.004,
+                "20 MAD",
+                "https://tourisme.gov.ma/resto-pas-cher",
+            ),
+        ],
+        "search_accommodations": [
+            place(
+                "Riad cher",
+                "hotel",
+                31.635,
+                -8.005,
+                "300 MAD",
+                "https://tourisme.gov.ma/riad-cher",
+            ),
+            place(
+                "Auberge",
+                "hostel",
+                31.636,
+                -8.006,
+                "50 MAD",
+                "https://tourisme.gov.ma/auberge",
+            ),
+        ],
+        "search_activities": [
+            place(
+                "Activité chère",
+                "activity",
+                31.637,
+                -8.007,
+                "100 MAD",
+                "https://tourisme.gov.ma/activite-chere",
+            ),
+            place(
+                "Balade libre",
+                "activity",
+                31.638,
+                -8.008,
+                "Gratuit",
+                "https://tourisme.gov.ma/balade",
+            ),
+        ],
+    }
+    retrieved_at = datetime(2026, 12, 21, tzinfo=UTC)
+    for tool_name, places in results.items():
+        payload = ToolResult(
+            tool=tool_name,
+            destination="Marrakech",
+            retrieved_at=retrieved_at,
+            results=places,
+        ).as_dict()
+        monkeypatch.setattr(
+            tool_executor_module,
+            tool_name,
+            lambda destination, _payload=payload, **kwargs: _payload,
+        )
+
+    state = run_agent(
+        "Organise un séjour de 1 jour à Marrakech avec un budget de 200 MAD "
+        "sans voiture",
+        use_llm=False,
+    )
+
+    assert state["intent"] == Intent.TRIP_PLANNING
+    assert state["entities"]["constraints"] == ["sans voiture"]
+    program = state["program"]
+    assert program["travel_mode"] == "foot"
+    assert program["travel_summary"]["leg_count"] >= 1
+    assert program["travel_summary"]["estimated_legs"] >= 1
+    day = program["items"][0]
+    assert day["places"][0]["name"] == "Jardin gratuit"
+    assert day["restaurant"]["name"] == "Resto pas cher"
+    assert day["accommodation"]["name"] == "Auberge"
+    assert day["activity"]["name"] == "Balade libre"
+    assert day["transport_items"]
+    assert day["transport_items"][0]["category"] == "transport"
+
+    report = state["budget_report"]
+    assert report["known_total"] == 70.0
+    assert report["budget"] == 200.0
+    assert report["budget_status"] == "within_budget"
+    assert report["breakdown"] == {
+        "lodging": 50.0,
+        "food": 20.0,
+        "activities": 0.0,
+        "transport": 0.0,
+        "other": 0.0,
+    }
+    assert sum(report["breakdown"].values()) == report["known_total"]
+    assert report["missing_price_items"] == []
+    validation = state["budget_validation"]
+    assert validation["valid"] is True
+    traceability = validation["price_traceability"]
+    assert traceability["reliability_level"] == "medium"
+    assert traceability["official_items"] == 0
+    assert traceability["verified_items"] == 2
+
+    alternatives = state["budget_alternatives"]
+    assert alternatives["needed"] is True
+    assert alternatives["applied"] is True
+    assert alternatives["before_total"] == 750.0
+    assert alternatives["after_total"] == 70.0
+    assert alternatives["estimated_savings"] == 680.0
+    assert {change["slot"] for change in alternatives["changes"]} == {
+        "activity",
+        "restaurant",
+        "place",
+        "accommodation",
+    }
+    assert any(
+        "Optimisation automatique" in step for step in state["steps"]
+    )
+    assert "Optimisation automatique appliquée" in state["response"]
+    assert "déplacements" in state["response"]

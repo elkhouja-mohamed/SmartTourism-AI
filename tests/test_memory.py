@@ -114,6 +114,17 @@ def test_threaded_planning_persists_program_and_modification(fake_tools):
     assert second["program"]["items"][0]["restaurant"]["name"] == "Chez Ali"
     assert second["program"]["items"][2]["restaurant"]["name"] == "Le Jardin"
     assert "J'ai remplacé le restaurant du jour 2" in second["response"]
+    # Les trajets et le budget sont recalculés après la modification.
+    assert second["program"]["travel_mode"] == "foot"
+    assert second["program"]["travel_summary"]["leg_count"] > 0
+    assert any(day.get("transport_items") for day in second["program"]["items"])
+    assert set(second["budget_report"]["breakdown"]) == {
+        "lodging",
+        "food",
+        "activities",
+        "transport",
+        "other",
+    }
     # Seul l'outil restaurant est relancé pour la modification ciblée.
     assert [result["tool"] for result in second["tool_results"]] == [
         "search_restaurants",

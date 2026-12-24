@@ -360,3 +360,154 @@ def test_planning_error_does_not_leave_orphan_conversation(planning_env, monkeyp
             session.scalar(select(func.count()).select_from(ConversationMessageRecord))
             == 0
         )
+
+
+def test_plan_trip_exposes_travel_and_optimization_fields(planning_env, monkeypatch):
+    client, _ = planning_env
+    headers = _signup(client, "alice@example.com")
+
+    def fake_run_agent(query, **kwargs):
+        state = _fake_state(query)
+        program = {
+            **state["program"],
+            "travel_mode": "foot",
+            "items": [
+                {
+                    **state["program"]["items"][0],
+                    "travel_legs": [
+                        {
+                            "from_name": "Jardin Majorelle",
+                            "to_name": "Le Jardin",
+                            "mode": "foot",
+                            "distance_km": 1.2,
+                            "duration_minutes": 15.0,
+                            "is_estimate": False,
+                            "source": "osrm",
+                            "source_name": "OSRM (OpenStreetMap)",
+                            "source_url": "https://routing.openstreetmap.de/route",
+                            "status": "ok",
+                        }
+                    ],
+                    "transport_items": [
+                        {
+                            "name": "Transport jour 1 (à pied)",
+                            "category": "transport",
+                            "price": "Gratuit",
+                            "price_currency": "MAD",
+                            "price_reliability": "free_mode",
+                        }
+                    ],
+                },
+                state["program"]["items"][1],
+            ],
+            "travel_summary": {
+                "mode": "foot",
+                "leg_count": 1,
+                "total_distance_km": 1.2,
+                "total_duration_minutes": 15.0,
+                "real_route_legs": 1,
+                "estimated_legs": 0,
+                "sources": [
+                    {
+                        "name": "OSRM (OpenStreetMap)",
+                        "url": "https://routing.openstreetmap.de/route",
+                    }
+                ],
+            },
+        }
+        report = {
+            **state["budget_report"],
+            "known_total": 30.0,
+            "remaining": 1970.0,
+            "missing_price_items": [],
+            "unknown_expenses": [],
+            "budget_status": "within_budget",
+            "breakdown": {
+                "lodging": 0.0,
+                "food": 30.0,
+                "activities": 0.0,
+                "transport": 0.0,
+                "other": 0.0,
+            },
+        }
+        validation = {
+            "valid": True,
+            "errors": [],
+            "warnings": [],
+            "price_traceability": {
+                "reliability_level": "medium",
+                "official_items": 0,
+                "verified_items": 1,
+            },
+        }
+        alternatives = {
+            "needed": True,
+            "applied": True,
+            "changes": [
+                {
+                    "day": 1,
+                    "slot": "restaurant",
+                    "action": "replace",
+                    "previous": "Le Jardin",
+                    "new": "Resto pas cher",
+                    "saving": 20.0,
+                }
+            ],
+            "optimized_program": program,
+            "before_total": 50.0,
+            "after_total": 30.0,
+            "estimated_savings": 20.0,
+            "currency": "MAD",
+            "alternatives": [],
+        }
+        state.update(
+            {
+                "program": program,
+                "budget_report": report,
+                "budget_validation": validation,
+                "budget_alternatives": alternatives,
+            }
+        )
+        return state
+
+    monkeypatch.setattr(routes_planning, "run_agent", fake_run_agent)
+
+    response = client.post(
+        "/api/planning/plan",
+        json={
+            "destination": "Marrakech",
+            "days": 2,
+            "budget": 2000,
+            "currency": "MAD",
+            "constraints": ["Sans voiture"],
+        },
+        headers=headers,
+    )
+    assert response.status_code == 201
+    data = response.json()
+    assert data["program"]["travel_summary"]["mode"] == "foot"
+    assert data["program"]["items"][0]["travel_legs"][0]["source"] == "osrm"
+    assert data["program"]["items"][0]["transport_items"][0]["category"] == (
+        "transport"
+    )
+    assert data["budget_report"]["breakdown"]["transport"] == 0.0
+    assert data["budget_validation"]["price_traceability"]["reliability_level"] == (
+        "medium"
+    )
+    assert data["budget_alternatives"]["applied"] is True
+    assert data["budget_alternatives"]["changes"][0]["new"] == "Resto pas cher"
+    assert data["agent"]["program"]["travel_summary"]["leg_count"] == 1
+
+    conversation_id = data["conversation"]["id"]
+    detail = client.get(f"/api/conversations/{conversation_id}", headers=headers)
+    assert detail.status_code == 200
+    details = detail.json()["messages"][-1]["details"]
+    assert details["program"]["travel_summary"]["leg_count"] == 1
+    assert details["budget_alternatives"]["applied"] is True
+
+    latest = client.get("/api/planning/latest", headers=headers)
+    assert latest.status_code == 200
+    latest_data = latest.json()
+    assert latest_data["program"]["travel_summary"]["mode"] == "foot"
+    assert latest_data["budget_report"]["breakdown"]["transport"] == 0.0
+    assert latest_data["budget_alternatives"]["applied"] is True

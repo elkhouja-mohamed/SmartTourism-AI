@@ -15,9 +15,10 @@ from typing import Any
 
 from ai_agent.state import AgentState, Intent
 from planner.budget import calculate_planning_budget
-from planner.itinerary import build_itinerary
+from planner.itinerary import attach_travel_plan, build_itinerary
 from planner.optimizer import optimize_plan
 from planner.validator import validate_budget_report
+from tools.tariffs import enrich_program_with_official_tariffs
 
 SEARCH_TOOL_NAMES = {
     "search_tourist_places",
@@ -81,19 +82,60 @@ def _sources_from_program(program: dict[str, Any]) -> list[dict[str, Any]]:
     sources: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
     for item in program_items(program):
-        url = item.get("source_url")
+        candidates: list[tuple[Any, Any]] = []
+        if item.get("price_source_url"):
+            candidates.append(
+                (
+                    item.get("price_source_url"),
+                    item.get("price_source_name")
+                    or item.get("source_name")
+                    or item.get("source")
+                    or "Source du prix",
+                )
+            )
+        if item.get("source_url"):
+            candidates.append(
+                (
+                    item.get("source_url"),
+                    item.get("source_name")
+                    or item.get("source")
+                    or "OpenStreetMap",
+                )
+            )
+        for url, source_name in candidates:
+            if not isinstance(url, str) or not url or url in seen_urls:
+                continue
+            seen_urls.add(url)
+            sources.append({"name": str(source_name), "url": url})
+    travel_sources = (program.get("travel_summary") or {}).get("sources") or []
+    for source in travel_sources:
+        if not isinstance(source, dict):
+            continue
+        url = source.get("url")
         if not isinstance(url, str) or not url or url in seen_urls:
             continue
         seen_urls.add(url)
         sources.append(
             {
-                "name": item.get("source_name")
-                or item.get("source")
-                or "OpenStreetMap",
+                "name": source.get("name") or "Routage OSRM",
                 "url": url,
             }
         )
     return sources
+
+
+def _travel_mode_from_constraints(constraints: list[str] | None) -> str | None:
+    normalized = " ".join(str(value).lower() for value in (constraints or []))
+    if any(
+        marker in normalized
+        for marker in ("sans voiture", "sans vehicule", "sans véhicule", "à pied", "a pied", "walking")
+    ):
+        return "foot"
+    if any(marker in normalized for marker in ("vélo", "velo", "bike", "cycling")):
+        return "bike"
+    if any(marker in normalized for marker in ("voiture", "car", "taxi", "driving")):
+        return "car"
+    return None
 
 
 def build_program(
@@ -103,6 +145,7 @@ def build_program(
     currency: str,
     budget: float | None,
     tool_results: list[dict[str, Any]],
+    constraints: list[str] | None = None,
 ) -> dict[str, Any]:
     """Construit un programme cohérent via le moteur spatial modularisé."""
     program = build_itinerary(
@@ -114,6 +157,12 @@ def build_program(
         restaurants=_tool_places(tool_results, "search_restaurants"),
         accommodations=_tool_places(tool_results, "search_accommodations"),
         activities=_tool_places(tool_results, "search_activities"),
+        travel_mode=_travel_mode_from_constraints(constraints),
+    )
+    program = enrich_program_with_official_tariffs(
+        program,
+        destination=destination,
+        currency=currency,
     )
     program["sources"] = _sources_from_program(program)
     return program
@@ -132,13 +181,28 @@ def program_items(program: dict[str, Any]) -> list[dict[str, Any]]:
             item = day.get(key)
             if isinstance(item, dict):
                 selected.append(item)
+        for item in day.get("transport_items") or []:
+            if isinstance(item, dict):
+                selected.append(item)
     return selected
+
+
+def optimization_candidates(
+    tool_results: list[dict[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    """Classe les lieux trouvés par emplacement pour l'optimiseur."""
+    return {
+        "place": _tool_places(tool_results, "search_tourist_places"),
+        "restaurant": _tool_places(tool_results, "search_restaurants"),
+        "accommodation": _tool_places(tool_results, "search_accommodations"),
+        "activity": _tool_places(tool_results, "search_activities"),
+    }
 
 
 def _same_item(first: dict[str, Any] | None, second: dict[str, Any]) -> bool:
     if not isinstance(first, dict):
         return False
-    if first.get("name") == second.get("name"):
+    if first.get("name") and first.get("name") == second.get("name"):
         return True
     first_osm = (first.get("osm_type"), first.get("osm_id"))
     second_osm = (second.get("osm_type"), second.get("osm_id"))
@@ -306,6 +370,117 @@ def _replace_budget_result(
     ]
 
 
+def _finalize_plan_budget(
+    program: dict[str, Any],
+    tool_results: list[dict[str, Any]],
+    *,
+    destination: str,
+    days: int,
+    budget: float | None,
+    currency: str,
+    candidates: dict[str, list[dict[str, Any]]] | None = None,
+    auto_optimize: bool = True,
+) -> tuple[
+    dict[str, Any],
+    dict[str, Any],
+    list[dict[str, Any]],
+    dict[str, Any],
+    dict[str, Any],
+]:
+    """Calcule le budget, valide et applique l'optimisation automatique."""
+    candidate_map = candidates or optimization_candidates(tool_results)
+    report = _calculate_budget(
+        destination,
+        days,
+        budget,
+        currency,
+        program_items(program),
+    )
+    if not auto_optimize:
+        validation = validate_budget_report(report)
+        tool_results = _replace_budget_result(tool_results, report)
+        alternatives = optimize_plan(
+            program,
+            report,
+            candidates={},
+            apply_changes=False,
+        )
+        return program, report, tool_results, validation, alternatives
+
+    first_optimization = optimize_plan(
+        program,
+        report,
+        candidates=candidate_map,
+    )
+    first_alternatives = list(first_optimization.get("alternatives") or [])
+    first_before = first_optimization.get("before_total")
+    if first_before is None:
+        first_before = report.get("known_total")
+    applied_changes: list[dict[str, Any]] = []
+    optimization = first_optimization
+    iterations = 0
+    max_iterations = 3
+
+    while (
+        optimization.get("applied")
+        and isinstance(optimization.get("optimized_program"), dict)
+    ):
+        program = optimization["optimized_program"]
+        applied_changes.extend(optimization.get("changes") or [])
+        report = _calculate_budget(
+            destination,
+            days,
+            budget,
+            currency,
+            program_items(program),
+        )
+        iterations += 1
+        if iterations >= max_iterations:
+            break
+        optimization = optimize_plan(
+            program,
+            report,
+            candidates=candidate_map,
+        )
+
+    if applied_changes:
+        summary = dict(first_optimization)
+        summary.update(
+            {
+                "needed": True,
+                "applied": True,
+                "initially_needed": True,
+                "changes": applied_changes,
+                "optimized_program": program,
+                "before_total": first_before,
+                "after_total": report.get("known_total"),
+                "currency": str(
+                    report.get("currency")
+                    or first_optimization.get("currency")
+                    or currency
+                ),
+            }
+        )
+        try:
+            summary["estimated_savings"] = round(
+                max(
+                    0.0,
+                    float(first_before or 0.0)
+                    - float(report.get("known_total") or 0.0),
+                ),
+                2,
+            )
+        except (TypeError, ValueError):
+            summary["estimated_savings"] = 0.0
+        if not summary.get("alternatives"):
+            summary["alternatives"] = first_alternatives
+        optimization = summary
+
+    validation = validate_budget_report(report)
+    tool_results = _replace_budget_result(tool_results, report)
+    return program, report, tool_results, validation, optimization
+
+
 def phase_label(report: dict[str, Any] | None) -> str:
     """Résume l'état de validation budgétaire pour le journal des étapes."""
     if not report:
@@ -342,19 +517,40 @@ def organize_results_node(state: AgentState) -> dict[str, Any]:
             modification,
             tool_results,
         )
-        budget_report = _calculate_budget(
-            str(updated_program.get("destination") or ""),
-            int(updated_program.get("days") or 1),
-            updated_program.get("budget"),
-            str(updated_program.get("currency") or "EUR"),
-            program_items(updated_program),
+        if modification_result.get("success"):
+            updated_program = attach_travel_plan(
+                updated_program,
+                mode=updated_program.get("travel_mode"),
+                currency=str(updated_program.get("currency") or "EUR"),
+            )
+            updated_program = enrich_program_with_official_tariffs(
+                updated_program,
+                destination=str(updated_program.get("destination") or ""),
+                currency=str(updated_program.get("currency") or "EUR"),
+            )
+            updated_program["sources"] = _sources_from_program(updated_program)
+        (
+            updated_program,
+            budget_report,
+            tool_results,
+            budget_validation,
+            budget_alternatives,
+        ) = _finalize_plan_budget(
+            updated_program,
+            tool_results,
+            destination=str(updated_program.get("destination") or ""),
+            days=int(updated_program.get("days") or 1),
+            budget=updated_program.get("budget"),
+            currency=str(updated_program.get("currency") or "EUR"),
+            auto_optimize=bool(modification_result.get("success")),
         )
-        tool_results = _replace_budget_result(tool_results, budget_report)
         updates.update(
             {
                 "program": updated_program,
                 "modification_result": modification_result,
                 "budget_report": budget_report,
+                "budget_validation": budget_validation,
+                "budget_alternatives": budget_alternatives,
                 "tool_results": tool_results,
             }
         )
@@ -388,19 +584,28 @@ def organize_results_node(state: AgentState) -> dict[str, Any]:
                 currency=currency,
                 budget=budget,
                 tool_results=tool_results,
+                constraints=list(entities.get("constraints") or []),
             )
-            budget_report = _calculate_budget(
-                destination,
-                days,
-                budget,
-                currency,
-                program_items(program),
+            (
+                program,
+                budget_report,
+                tool_results,
+                budget_validation,
+                budget_alternatives,
+            ) = _finalize_plan_budget(
+                program,
+                tool_results,
+                destination=destination,
+                days=days,
+                budget=budget,
+                currency=currency,
             )
-            tool_results = _replace_budget_result(tool_results, budget_report)
             updates.update(
                 {
                     "program": program,
                     "budget_report": budget_report,
+                    "budget_validation": budget_validation,
+                    "budget_alternatives": budget_alternatives,
                     "tool_results": tool_results,
                 }
             )
@@ -416,9 +621,17 @@ def organize_results_node(state: AgentState) -> dict[str, Any]:
 
     budget_report = updates.get("budget_report")
     if isinstance(budget_report, dict):
-        validation = validate_budget_report(budget_report)
-        reference_program = updates.get("program") or existing_program or {}
-        alternatives = optimize_plan(reference_program, budget_report)
+        validation = updates.get("budget_validation")
+        if not isinstance(validation, dict):
+            validation = validate_budget_report(budget_report)
+        alternatives = updates.get("budget_alternatives")
+        if not isinstance(alternatives, dict):
+            reference_program = updates.get("program") or existing_program or {}
+            alternatives = optimize_plan(
+                reference_program,
+                budget_report,
+                candidates=optimization_candidates(tool_results),
+            )
         updates["budget_validation"] = validation
         updates["budget_alternatives"] = alternatives
         if validation["valid"]:
@@ -427,7 +640,19 @@ def organize_results_node(state: AgentState) -> dict[str, Any]:
             steps.append("Validation budgétaire: données invalides")
         else:
             steps.append("Validation budgétaire: dépenses inconnues ou budget dépassé")
-        if alternatives["needed"]:
+        if alternatives.get("applied"):
+            savings = alternatives.get("estimated_savings")
+            steps.append(
+                "Optimisation automatique: "
+                f"{len(alternatives.get('changes') or [])} changement(s) appliqué(s)"
+                + (
+                    f", économie estimée {float(savings):g} "
+                    f"{alternatives.get('currency') or ''}".strip()
+                    if savings is not None
+                    else ""
+                )
+            )
+        elif alternatives.get("needed"):
             steps.append(
                 f"Optimisation: {len(alternatives['alternatives'])} alternative(s) proposée(s)"
             )
