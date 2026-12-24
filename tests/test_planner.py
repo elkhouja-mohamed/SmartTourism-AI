@@ -1,9 +1,20 @@
 """Tests unitaires du moteur modulaire de planification touristique."""
 
+import json
+
+import pytest
+
+from backend.core.config import Settings
 from planner.budget import calculate_planning_budget
-from planner.itinerary import build_itinerary, haversine_km, sort_by_distance
+from planner.itinerary import (
+    attach_travel_plan,
+    build_itinerary,
+    haversine_km,
+    sort_by_distance,
+)
 from planner.optimizer import optimize_plan
 from planner.validator import validate_budget_report
+from tools import tariffs
 
 
 def test_nearest_neighbor_itinerary_orders_places():
@@ -624,3 +635,255 @@ def test_optimizer_triggers_on_known_overrun_of_unverified_report():
     assert informative_only["applied"] is False
     assert informative_only["changes"] == []
     assert informative_only["optimized_program"] is None
+
+
+def test_build_itinerary_allocates_unique_places_and_nearest_slots():
+    tourism = [
+        {"name": "P1", "latitude": 31.60, "longitude": -8.00, "opening_hours": "09:00"},
+        {"name": "P2", "latitude": 31.61, "longitude": -8.00},
+        {"name": "P3", "latitude": 31.62, "longitude": -8.00},
+        {"name": "P4", "latitude": 31.63, "longitude": -8.00},
+        {"name": "P5", "latitude": 31.64, "longitude": -8.00},
+    ]
+    restaurants = [
+        {"name": "R1", "latitude": 31.60, "longitude": -8.00},
+        {"name": "R2", "latitude": 31.70, "longitude": -8.00},
+        {"name": "R3", "latitude": 31.61, "longitude": -8.00},
+    ]
+    accommodations = [
+        {"name": "H1", "latitude": 31.60, "longitude": -8.00},
+        {"name": "H2", "latitude": 31.70, "longitude": -8.00},
+        {"name": "H3", "latitude": 31.61, "longitude": -8.00},
+    ]
+    activities = [
+        {"name": "A1", "latitude": 31.60, "longitude": -8.00},
+        {"name": "A2", "latitude": 31.70, "longitude": -8.00},
+        {"name": "A3", "latitude": 31.61, "longitude": -8.00},
+    ]
+
+    program = build_itinerary(
+        "Marrakech",
+        3,
+        currency="mad",
+        budget=1000,
+        tourism=tourism,
+        restaurants=restaurants,
+        accommodations=accommodations,
+        activities=activities,
+    )
+
+    days = program["items"]
+    assert program["currency"] == "MAD"
+    assert [
+        place["name"] for day in days for place in day["places"]
+    ] == ["P1", "P2", "P3", "P4", "P5"]
+    assert all(len(day["places"]) <= 3 for day in days)
+    assert [day["restaurant"]["name"] for day in days] == ["R1", "R3", "R2"]
+    assert [
+        day["accommodation"]["name"] for day in days
+    ] == ["H1", "H3", "H2"]
+    assert [day["activity"]["name"] for day in days] == ["A1", "A3", "A2"]
+    assert days[0]["opening_notes"] == ["09:00"]
+
+
+def test_build_itinerary_never_recycles_places_or_slots():
+    program = build_itinerary(
+        "Marrakech",
+        4,
+        currency="MAD",
+        budget=None,
+        tourism=[
+            {"name": "P1", "latitude": 31.60, "longitude": -8.00},
+            {"name": "P2", "latitude": 31.61, "longitude": -8.00},
+        ],
+        restaurants=[{"name": "R1", "latitude": 31.60, "longitude": -8.00}],
+        accommodations=[{"name": "H1", "latitude": 31.60, "longitude": -8.00}],
+        activities=[{"name": "A1", "latitude": 31.60, "longitude": -8.00}],
+    )
+
+    days = program["items"]
+    assert [[place["name"] for place in day["places"]] for day in days] == [
+        ["P1"],
+        ["P2"],
+        [],
+        [],
+    ]
+    assert [
+        day["restaurant"]["name"] if day["restaurant"] else None
+        for day in days
+    ] == ["R1", None, None, None]
+    assert [
+        day["accommodation"]["name"] if day["accommodation"] else None
+        for day in days
+    ] == ["H1", None, None, None]
+    assert [
+        day["activity"]["name"] if day["activity"] else None
+        for day in days
+    ] == ["A1", None, None, None]
+
+
+def test_build_itinerary_rejects_missing_or_unsupported_currency():
+    with pytest.raises(ValueError):
+        build_itinerary(
+            "Marrakech",
+            1,
+            currency="ZZZ",
+            budget=None,
+            tourism=[],
+            restaurants=[],
+            accommodations=[],
+            activities=[],
+        )
+    with pytest.raises(ValueError):
+        build_itinerary(
+            "Marrakech",
+            1,
+            currency="",
+            budget=None,
+            tourism=[],
+            restaurants=[],
+            accommodations=[],
+            activities=[],
+        )
+
+
+def test_optimizer_refuses_priced_changes_without_supported_currency():
+    result = optimize_plan(
+        {
+            "destination": "Marrakech",
+            "currency": "",
+            "items": [
+                {
+                    "day": 1,
+                    "restaurant": {
+                        "name": "Resto cher",
+                        "price": "300 MAD",
+                        "price_currency": "MAD",
+                    },
+                }
+            ],
+        },
+        {
+            "budget": 100.0,
+            "budget_status": "over_budget",
+            "indicative_status": "over_budget",
+            "currency": "",
+            "known_total": 300.0,
+        },
+        candidates={
+            "restaurant": [
+                {
+                    "name": "Resto pas cher",
+                    "price": "50 MAD",
+                    "price_currency": "MAD",
+                }
+            ]
+        },
+    )
+
+    assert result["needed"] is True
+    assert result["applied"] is False
+    assert result["currency"] == ""
+    assert "Devise" in result["error"]
+
+
+def test_optimizer_recalculates_transport_cost_after_replacement(monkeypatch, tmp_path):
+    feed = tmp_path / "transport.json"
+    feed.write_text(
+        json.dumps(
+            [
+                {
+                    "name": "Taxi officiel",
+                    "category": "transport",
+                    "destination": "Marrakech",
+                    "mode": "car",
+                    "unit": "per_km",
+                    "price": "10",
+                    "currency": "MAD",
+                    "source_name": "Taxi officiel",
+                    "source_url": "https://transport.gov.ma/taxi",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    settings = Settings(
+        official_tariffs_enabled=True,
+        official_tariff_feeds=str(feed),
+    )
+    monkeypatch.setattr(tariffs, "get_settings", lambda: settings)
+
+    program = attach_travel_plan(
+        {
+            "destination": "Marrakech",
+            "currency": "MAD",
+            "travel_mode": "car",
+            "items": [
+                {
+                    "day": 1,
+                    "places": [
+                        {
+                            "name": "Place payante",
+                            "category": "museum",
+                            "latitude": 31.60,
+                            "longitude": -8.00,
+                            "price": "100 MAD",
+                            "price_currency": "MAD",
+                        }
+                    ],
+                    "restaurant": {
+                        "name": "Resto cher",
+                        "category": "restaurant",
+                        "latitude": 31.60,
+                        "longitude": -8.00,
+                        "price": "150 MAD",
+                        "price_currency": "MAD",
+                    },
+                    "accommodation": None,
+                    "activity": None,
+                }
+            ],
+        }
+    )
+    assert program["items"][0]["transport_items"][0]["price"] == "0 MAD"
+    report = calculate_planning_budget(
+        "Marrakech",
+        days=1,
+        budget=200.0,
+        currency="MAD",
+        items=[
+            program["items"][0]["places"][0],
+            program["items"][0]["restaurant"],
+            program["items"][0]["transport_items"][0],
+        ],
+    )
+    assert report["known_total"] == 250.0
+
+    result = optimize_plan(
+        program,
+        report,
+        candidates={
+            "restaurant": [
+                {
+                    "name": "Resto pas cher",
+                    "category": "restaurant",
+                    "latitude": 31.61,
+                    "longitude": -8.00,
+                    "price": "50 MAD",
+                    "price_currency": "MAD",
+                }
+            ]
+        },
+    )
+
+    assert result["applied"] is True
+    assert result["before_total"] == 250.0
+    optimized = result["optimized_program"]
+    transport_item = optimized["items"][0]["transport_items"][0]
+    assert transport_item["price_source"] == "official_tariff"
+    assert transport_item["price_reliability"] == "official"
+    assert transport_item["price"] != "0 MAD"
+    assert result["after_total"] == 165.01
+    assert result["after_total"] != result["before_total"] - 100.0
+    history = optimized["optimization_history"][-1]
+    assert history["after_total"] == 165.01

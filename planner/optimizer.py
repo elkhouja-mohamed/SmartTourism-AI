@@ -16,7 +16,7 @@ from typing import Any
 
 from planner.budget import _category
 from planner.itinerary import attach_travel_plan
-from tools.budget import parse_price
+from tools.budget import normalize_currency, parse_price
 
 _FREE_MARKERS = ("gratuit", "free", "libre", "public", "park", "garden", "jardin")
 
@@ -486,11 +486,7 @@ def optimize_plan(
         "description": "Comparer les hébergements les moins chers ayant une source vérifiable.",
     })
 
-    currency = str(
-        report.get("currency")
-        or program.get("currency")
-        or "EUR"
-    )
+    currency = normalize_currency(report.get("currency") or program.get("currency")) or ""
     result: dict[str, Any] = {
         "needed": True,
         "alternatives": alternatives,
@@ -501,6 +497,11 @@ def optimize_plan(
         "currency": currency,
     }
     if budget is None or not apply_changes:
+        return result
+    if not currency:
+        result["error"] = (
+            "Devise absente ou non prise en charge : optimisation chiffrée impossible."
+        )
         return result
 
     prepared = _prepare_candidates(candidates)

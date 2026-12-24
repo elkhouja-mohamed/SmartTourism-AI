@@ -5,11 +5,12 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from copy import deepcopy
 from datetime import UTC, datetime
-from math import asin, cos, radians, sin, sqrt
+from math import asin, ceil, cos, radians, sin, sqrt
 from typing import Any
 
 from backend.core.config import get_settings
 from tools import routing, tariffs
+from tools.budget import normalize_currency
 
 
 def haversine_km(first: dict[str, Any], second: dict[str, Any]) -> float:
@@ -184,7 +185,7 @@ def attach_travel_plan(
     selected_mode = routing.normalize_mode(
         mode or updated.get("travel_mode") or settings.default_travel_mode
     )
-    selected_currency = str(currency or updated.get("currency") or "EUR")
+    selected_currency = normalize_currency(currency or updated.get("currency")) or ""
     destination = str(updated.get("destination") or "")
     provider = route_provider or routing.route_path
 
@@ -257,6 +258,34 @@ def attach_travel_plan(
     return updated
 
 
+def _allocate_daily_places(
+    ordered: list[dict[str, Any]],
+    days: int,
+) -> list[list[dict[str, Any]]]:
+    """Répartit les lieux uniques entre les jours sans répétition (3 max/jour)."""
+    allocation: list[list[dict[str, Any]]] = []
+    cursor = 0
+    total = len(ordered)
+    for day_index in range(days):
+        remaining_days = days - day_index
+        remaining_places = total - cursor
+        if remaining_places <= 0:
+            allocation.append([])
+            continue
+        count = max(1, min(3, ceil(remaining_places / remaining_days)))
+        allocation.append(ordered[cursor : cursor + count])
+        cursor += count
+    return allocation
+
+
+def _slot_for_day(
+    items: list[dict[str, Any]],
+    day_index: int,
+) -> dict[str, Any] | None:
+    """Retourne l'élément dédié au jour sans jamais le répéter."""
+    return items[day_index] if day_index < len(items) else None
+
+
 def build_itinerary(
     destination: str,
     days: int,
@@ -270,28 +299,34 @@ def build_itinerary(
     travel_mode: str | None = None,
     route_provider: Callable[[list[dict[str, Any]], str], list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
-    """Construit un itinéraire limité à trois lieux par jour avec trajets."""
+    """Construit un itinéraire limité à trois lieux par jour avec trajets.
+
+    Les lieux touristiques sont ordonnés par proximité puis répartis entre les
+    jours sans répétition. Restaurants, hébergements et activités sont triés
+    par distance et attribués chacun à un seul jour lorsque le nombre
+    d'options le permet.
+    """
     duration = max(1, int(days))
+    normalized_currency = normalize_currency(currency)
+    if normalized_currency is None:
+        raise ValueError("Devise absente ou non prise en charge pour l'itinéraire.")
     ordered_tourism = sort_by_distance(list(tourism))
-    restaurant_list = list(restaurants)
-    accommodation_list = list(accommodations)
+    restaurant_list = sort_by_distance(list(restaurants))
+    accommodation_list = sort_by_distance(list(accommodations))
     activity_list = sort_by_distance(list(activities))
+    daily_places = _allocate_daily_places(ordered_tourism, duration)
 
     items: list[dict[str, Any]] = []
-    for day in range(1, duration + 1):
-        day_places = ordered_tourism[
-            (day - 1) * 3 : min(day * 3, len(ordered_tourism))
-        ]
-        if not day_places:
-            start = (day - 1) % max(1, len(ordered_tourism)) if ordered_tourism else 0
-            day_places = ordered_tourism[start:start + 3]
+    for day_index in range(duration):
+        day = day_index + 1
+        day_places = daily_places[day_index][:3]
         items.append(
             {
                 "day": day,
-                "places": day_places[:3],
-                "restaurant": restaurant_list[(day - 1) % len(restaurant_list)] if restaurant_list else None,
-                "accommodation": accommodation_list[(day - 1) % len(accommodation_list)] if accommodation_list else None,
-                "activity": activity_list[(day - 1) % len(activity_list)] if activity_list else None,
+                "places": day_places,
+                "restaurant": _slot_for_day(restaurant_list, day_index),
+                "accommodation": _slot_for_day(accommodation_list, day_index),
+                "activity": _slot_for_day(activity_list, day_index),
                 "opening_notes": [
                     place["opening_hours"]
                     for place in day_places
@@ -304,7 +339,7 @@ def build_itinerary(
     program = {
         "destination": destination,
         "days": duration,
-        "currency": currency,
+        "currency": normalized_currency,
         "budget": budget,
         "created_at": now,
         "updated_at": now,
@@ -314,6 +349,6 @@ def build_itinerary(
     return attach_travel_plan(
         program,
         mode=travel_mode,
-        currency=currency,
+        currency=normalized_currency,
         route_provider=route_provider,
     )
