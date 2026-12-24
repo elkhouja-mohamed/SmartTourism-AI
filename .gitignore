@@ -4,11 +4,26 @@ __pycache__/
 .env
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
 logs/
+*.log
 data/raw/*
 data/processed/*
 !data/raw/.gitkeep
 !data/processed/.gitkeep
 data/backup/
+data/*.db
+data/*.sqlite*
 .idea/
 .vscode/
+dist/
+build/
+*.egg-info/
+# Rapports et extraction locaux (conservés sur disque, non versionnés)
+*.docx
+docx_extract/
+# Scripts ponctuels de rapport/audit conservés localement
+/audit_smart_tourism.py
+/generate_report.py
