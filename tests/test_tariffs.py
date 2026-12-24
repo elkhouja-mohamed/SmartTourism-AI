@@ -18,6 +18,16 @@ def _reset_tariff_state():
     tariffs.reset_tariff_state()
 
 
+@pytest.fixture(autouse=True)
+def _public_dns(monkeypatch):
+    """Simule des domaines de test qui résolvent vers une IP publique."""
+    monkeypatch.setattr(
+        tariffs,
+        "_resolve_host_ips",
+        lambda hostname, port: ["93.184.216.34"],
+    )
+
+
 def _install_settings(monkeypatch, **overrides) -> Settings:
     settings = Settings(**overrides)
     monkeypatch.setattr(tariffs, "get_settings", lambda: settings)
@@ -25,10 +35,17 @@ def _install_settings(monkeypatch, **overrides) -> Settings:
 
 
 class FakeWebsiteResponse:
-    def __init__(self, text: str, url: str, status_code: int = 200):
+    def __init__(
+        self,
+        text: str,
+        url: str,
+        status_code: int = 200,
+        headers: dict[str, str] | None = None,
+    ):
         self.text = text
         self.url = url
         self.status_code = status_code
+        self.headers = headers or {}
 
     def raise_for_status(self):
         if self.status_code >= 400:
@@ -594,3 +611,235 @@ def test_tariff_connectors_reject_missing_or_unsupported_currency(monkeypatch):
         )
         assert enriched.get("price") is None
     assert calls == []
+
+
+def test_ssrf_url_policy_blocks_private_and_ambiguous_targets(monkeypatch):
+    assert tariffs.is_safe_public_url(
+        "https://exemple-public.example/visite",
+        resolve_dns=True,
+    )
+    assert tariffs.is_safe_public_url("https://93.184.216.34/visite")
+    unsafe_urls = (
+        "http://localhost/admin",
+        "http://localhost./admin",
+        "http://127.0.0.1/admin",
+        "http://[::1]/admin",
+        "http://169.254.169.254/latest/meta-data",
+        "http://10.0.0.1/interne",
+        "http://192.168.1.10/interne",
+        "http://2130706433/admin",
+        "http://127.1/admin",
+        "http://0x7f000001/admin",
+        "http://intranet/tarifs",
+        "https://user:pass@example.com/",
+        "https://example.com:8443/",
+        "ftp://example.com/tarifs",
+        "file:///etc/passwd",
+        "https://example.com/chemin\\interne",
+        "https://example.com/esp ace",
+        "",
+        None,
+    )
+    for unsafe in unsafe_urls:
+        assert not tariffs.is_safe_public_url(unsafe, resolve_dns=True), unsafe
+
+    monkeypatch.setattr(
+        tariffs,
+        "_resolve_host_ips",
+        lambda hostname, port: ["10.0.0.8"],
+    )
+    assert not tariffs.is_safe_public_url(
+        "https://nom-public.example/tarifs",
+        resolve_dns=True,
+    )
+    monkeypatch.setattr(
+        tariffs,
+        "_resolve_host_ips",
+        lambda hostname, port: ["93.184.216.34", "127.0.0.1"],
+    )
+    assert not tariffs.is_safe_public_url(
+        "https://double-resolution.example/tarifs",
+        resolve_dns=True,
+    )
+
+    def failing_dns(hostname, port):
+        raise OSError("DNS indisponible")
+
+    monkeypatch.setattr(tariffs, "_resolve_host_ips", failing_dns)
+    assert not tariffs.is_safe_public_url(
+        "https://dns-en-panne.example/tarifs",
+        resolve_dns=True,
+    )
+
+
+def test_safe_fetch_blocks_private_dns_and_private_redirects(monkeypatch):
+    _install_settings(
+        monkeypatch,
+        official_tariffs_enabled=True,
+        official_tariff_feeds="",
+    )
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append((url, kwargs))
+        return FakeWebsiteResponse("", url, status_code=302, headers={})
+
+    monkeypatch.setattr(tariffs.httpx, "get", fake_get)
+    monkeypatch.setattr(
+        tariffs,
+        "_resolve_host_ips",
+        lambda hostname, port: (
+            ["10.0.0.5"] if hostname == "interne.example" else ["93.184.216.34"]
+        ),
+    )
+
+    assert (
+        tariffs.find_website_offer(
+            {"name": "Lieu interne", "website": "https://interne.example/offre"},
+            currency="MAD",
+        )
+        is None
+    )
+    assert calls == []
+
+    # Un domaine public qui redirige vers une cible privée est bloqué avant
+    # de suivre la redirection.
+    monkeypatch.setattr(
+        tariffs.httpx,
+        "get",
+        lambda url, **kwargs: (
+            calls.append((url, kwargs))
+            or FakeWebsiteResponse(
+                "",
+                url,
+                status_code=302,
+                headers={"location": "http://127.0.0.1/admin"},
+            )
+        ),
+    )
+    assert (
+        tariffs.find_website_offer(
+            {"name": "Redirection piégée", "website": "https://public.example/redirection"},
+            currency="MAD",
+        )
+        is None
+    )
+    assert len(calls) == 1
+    assert calls[0][0] == "https://public.example/redirection"
+    assert calls[0][1]["follow_redirects"] is False
+    assert calls[0][1]["timeout"] == 4.0
+
+    # Redirection vers un hôte dont la résolution DNS est privée : même blocage.
+    tariffs.reset_tariff_state()
+    calls.clear()
+
+    def redirect_to_internal(url, **kwargs):
+        calls.append((url, kwargs))
+        if url == "https://public.example/redirection":
+            return FakeWebsiteResponse(
+                "",
+                url,
+                status_code=302,
+                headers={"location": "https://interne.example/secret"},
+            )
+        raise AssertionError("La cible privée ne doit jamais être appelée")
+
+    monkeypatch.setattr(tariffs.httpx, "get", redirect_to_internal)
+    assert (
+        tariffs.find_website_offer(
+            {"name": "Redirection DNS", "website": "https://public.example/redirection"},
+            currency="MAD",
+        )
+        is None
+    )
+    assert [url for url, _ in calls] == ["https://public.example/redirection"]
+
+    # Un flux tarifaire configuré vers un hôte interne est également refusé.
+    calls.clear()
+    monkeypatch.setattr(
+        tariffs,
+        "_resolve_host_ips",
+        lambda hostname, port: ["10.0.0.5"],
+    )
+    _install_settings(
+        monkeypatch,
+        official_tariffs_enabled=True,
+        official_tariff_feeds="https://interne.example/flux.json",
+    )
+    assert (
+        tariffs.lookup_official_tariff(
+            "Musée de Marrakech",
+            destination="Marrakech",
+            currency="MAD",
+        )
+        is None
+    )
+    assert [url for url, _ in calls] == []
+
+
+def test_safe_fetch_follows_validated_public_redirects(monkeypatch):
+    _install_settings(
+        monkeypatch,
+        official_tariffs_enabled=True,
+        official_tariff_feeds="",
+    )
+    calls = []
+    html = (
+        '<script type="application/ld+json">'
+        '{"@type": "Offer", "price": "25", "priceCurrency": "MAD"}'
+        "</script>"
+    )
+
+    def fake_get(url, **kwargs):
+        calls.append((url, kwargs))
+        if url == "https://public.example/ancien":
+            return FakeWebsiteResponse(
+                "",
+                url,
+                status_code=302,
+                headers={"location": "/nouvelle-offre"},
+            )
+        if url == "https://public.example/nouvelle-offre":
+            return FakeWebsiteResponse(html, url)
+        raise AssertionError(f"URL inattendue: {url}")
+
+    monkeypatch.setattr(tariffs.httpx, "get", fake_get)
+
+    quote = tariffs.find_website_offer(
+        {"name": "Musée redirigé", "website": "https://public.example/ancien"},
+        currency="MAD",
+    )
+    assert quote is not None
+    assert quote.amount == 25.0
+    assert quote.currency == "MAD"
+    assert quote.source_url == "https://public.example/nouvelle-offre"
+    assert quote.source_name == "public.example"
+    assert [url for url, _ in calls] == [
+        "https://public.example/ancien",
+        "https://public.example/nouvelle-offre",
+    ]
+    assert all(kwargs["follow_redirects"] is False for _, kwargs in calls)
+
+    calls.clear()
+    monkeypatch.setattr(
+        tariffs.httpx,
+        "get",
+        lambda url, **kwargs: (
+            calls.append((url, kwargs))
+            or FakeWebsiteResponse(
+                "",
+                url,
+                status_code=302,
+                headers={"location": "/boucle"},
+            )
+        ),
+    )
+    tariffs.reset_tariff_state()
+    assert (
+        tariffs.find_website_offer(
+            {"name": "Boucle", "website": "https://boucle.example/start"},
+            currency="MAD",
+        )
+        is None
+    )
+    assert len(calls) == 4

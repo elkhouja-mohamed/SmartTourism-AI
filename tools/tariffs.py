@@ -19,12 +19,13 @@ import csv
 import ipaddress
 import json
 import re
+import socket
 import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from loguru import logger
@@ -45,6 +46,23 @@ Reliability = Literal[
 
 _ALLOWED_UNITS = {"per_trip": 1.0, "per_km": None, "per_person": 1.0}
 _FREE_VALUES = {"gratuit", "gratuite", "free", "libre"}
+_ALLOWED_PORTS = {None, 80, 443}
+_REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+_MAX_URL_LENGTH = 2048
+_MAX_REDIRECTS = 3
+_MAX_RESPONSE_BYTES = 1_000_000
+_BLOCKED_HOSTNAMES = {
+    "localhost",
+    "localhost.localdomain",
+    "ip6-localhost",
+    "ip6-loopback",
+}
+_BLOCKED_HOST_SUFFIXES = (
+    ".localhost",
+    ".local",
+    ".internal",
+    ".home.arpa",
+)
 _FEED_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 _WEBSITE_CACHE: dict[str, tuple[float, TariffQuote | None]] = {}
 _CACHE_LOCK = threading.Lock()
@@ -113,12 +131,47 @@ def _is_safe_public_url(value: Any) -> bool:
     return is_safe_public_url(value)
 
 
-def is_safe_public_url(value: Any) -> bool:
-    """N'accepte que des URL http(s) publiques (évite les accès locaux)."""
+def _resolve_host_ips(hostname: str, port: int | None) -> list[str]:
+    """Résout un nom d'hôte en adresses IP (surchargeable dans les tests)."""
+    default_port = 443 if port == 443 else (port or 80)
+    infos = socket.getaddrinfo(
+        hostname,
+        default_port,
+        type=socket.SOCK_STREAM,
+    )
+    return sorted({str(info[4][0]) for info in infos})
+
+
+def _is_public_ip(raw_ip: str) -> bool:
+    try:
+        address = ipaddress.ip_address(raw_ip.split("%", 1)[0])
+    except ValueError:
+        return False
+    return bool(address.is_global) and not (
+        address.is_private
+        or address.is_loopback
+        or address.is_link_local
+        or address.is_multicast
+        or address.is_reserved
+        or address.is_unspecified
+    )
+
+
+def is_safe_public_url(value: Any, *, resolve_dns: bool = False) -> bool:
+    """N'accepte que des URL http(s) publiques (protection SSRF).
+
+    - schémas http/https uniquement, sans identifiants ni port exotique ;
+    - rejet des noms locaux, des adresses IP non globales et des notations
+      numériques ambiguës ;
+    - avec ``resolve_dns=True``, toutes les adresses résolues doivent être
+      publiques (bloque les domaines pointant vers le réseau interne).
+    """
     if not isinstance(value, str):
         return False
     url = value.strip()
-    if not url:
+    if not url or len(url) > _MAX_URL_LENGTH:
+        return False
+    if any(char.isspace() or ord(char) < 32 for char in url) or "\\" in url:
         return False
     try:
         parsed = urlparse(url)
@@ -126,16 +179,81 @@ def is_safe_public_url(value: Any) -> bool:
         return False
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         return False
-    hostname = (parsed.hostname or "").strip().lower()
-    if not hostname or hostname in {"localhost", "localhost.localdomain"}:
+    if parsed.username or parsed.password:
         return False
     try:
-        address = ipaddress.ip_address(hostname)
-        if not address.is_global:
-            return False
+        port = parsed.port
     except ValueError:
-        pass
-    return True
+        return False
+    if port not in _ALLOWED_PORTS:
+        return False
+    hostname = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not hostname or hostname in _BLOCKED_HOSTNAMES:
+        return False
+    if hostname.endswith(_BLOCKED_HOST_SUFFIXES):
+        return False
+    try:
+        address = ipaddress.ip_address(hostname.split("%", 1)[0])
+    except ValueError:
+        address = None
+    if address is not None:
+        return _is_public_ip(hostname)
+    # Noms courtiers internes et notations IPv4 non canoniques (127.1, 0x7f...).
+    if "." not in hostname:
+        return False
+    if re.fullmatch(r"[0-9.]+", hostname) or re.fullmatch(
+        r"0x[0-9a-f.]+", hostname
+    ):
+        return False
+    if not resolve_dns:
+        return True
+    try:
+        resolved = _resolve_host_ips(hostname, port)
+    except (OSError, ValueError):
+        return False
+    if not resolved:
+        return False
+    return all(_is_public_ip(ip) for ip in resolved)
+
+
+def _safe_http_get(
+    url: str,
+    *,
+    timeout: float,
+    headers: dict[str, str],
+):
+    """GET borné avec validation DNS et contrôle manuel des redirections.
+
+    Les redirections ne sont jamais suivies aveuglément : chaque cible est
+    revalidée (schéma, hôte, port, résolution DNS) avant tout nouvel appel.
+    """
+    current_url = url
+    for _ in range(_MAX_REDIRECTS + 1):
+        if not is_safe_public_url(current_url, resolve_dns=True):
+            raise ValueError(
+                "URL bloquée par la politique de sécurité (réseau non public)."
+            )
+        response = httpx.get(
+            current_url,
+            timeout=timeout,
+            follow_redirects=False,
+            headers=headers,
+        )
+        status_code = int(getattr(response, "status_code", 200) or 200)
+        response_headers = getattr(response, "headers", None)
+        location = None
+        if response_headers is not None:
+            location = response_headers.get("location") or response_headers.get(
+                "Location"
+            )
+        if status_code in _REDIRECT_STATUSES and location:
+            current_url = urljoin(current_url, str(location).strip())
+            continue
+        response.raise_for_status()
+        if len(response.text.encode("utf-8", errors="ignore")) > _MAX_RESPONSE_BYTES:
+            raise ValueError("Réponse distante trop volumineuse.")
+        return response, current_url
+    raise ValueError("Trop de redirections HTTP.")
 
 
 def _split_feeds(raw: str | None) -> list[str]:
@@ -232,18 +350,16 @@ def _parse_entry(
 
 
 def _load_feed_payload(location: str, timeout: float) -> Any:
-    if is_safe_public_url(location):
+    if urlparse(location).scheme.lower() in {"http", "https"}:
         settings = get_settings()
-        response = httpx.get(
+        response, _ = _safe_http_get(
             location,
             timeout=timeout,
-            follow_redirects=True,
             headers={
                 "User-Agent": settings.nominatim_user_agent,
                 "Accept": "application/json, text/csv;q=0.9, */*;q=0.5",
             },
         )
-        response.raise_for_status()
         text = response.text
     else:
         path = Path(location).expanduser()
@@ -531,20 +647,17 @@ def find_website_offer(
 
     quote: TariffQuote | None = None
     try:
-        response = httpx.get(
+        response, final_url = _safe_http_get(
             url,
             timeout=settings.official_tariff_timeout_seconds,
-            follow_redirects=True,
             headers={
                 "User-Agent": settings.nominatim_user_agent,
                 "Accept": "text/html,application/xhtml+xml",
             },
         )
-        response.raise_for_status()
         parsed = _parse_website_offers(response.text, currency=target_currency)
         if parsed is not None:
             amount, detected_currency = parsed
-            final_url = str(getattr(response, "url", None) or url)
             if not is_safe_public_url(final_url):
                 final_url = url
             hostname = urlparse(final_url).hostname or urlparse(url).hostname or ""
