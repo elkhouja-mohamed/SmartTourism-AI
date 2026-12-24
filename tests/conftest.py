@@ -75,17 +75,20 @@ def fake_tools(monkeypatch):
 @pytest.fixture(autouse=True)
 def _reset_shared_caches():
     """Isole chaque test des caches mémoire partagés entre appels."""
+    from backend.core.config import get_settings
     from tools import geocoding, overpass, routing, tariffs
 
     geocoding.clear_geocode_cache()
     overpass.reset_overpass_state()
     routing.reset_routing_state()
     tariffs.reset_tariff_state()
+    get_settings.cache_clear()
     yield
     geocoding.clear_geocode_cache()
     overpass.reset_overpass_state()
     routing.reset_routing_state()
     tariffs.reset_tariff_state()
+    get_settings.cache_clear()
 
 
 @pytest.fixture(autouse=True)

@@ -1,0 +1,19 @@
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+exclude = [".venv", "data", "docx_extract"]
+
+[tool.ruff.lint]
+# Règles par défaut de Ruff (erreurs de syntaxe, imports inutilisés, pyflakes).
+select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+# Ces deux points d'entrée ajoutent la racine du projet à sys.path avant les imports locaux.
+"frontend/app.py" = ["E402"]
+"scripts/migrate_sqlite_to_postgres.py" = ["E402"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"
+asyncio_default_fixture_loop_scope = "function"
