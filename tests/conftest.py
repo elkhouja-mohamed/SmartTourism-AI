@@ -76,18 +76,21 @@ def fake_tools(monkeypatch):
 def _reset_shared_caches():
     """Isole chaque test des caches mémoire partagés entre appels."""
     from backend.core.config import get_settings
+    from backend.core.rate_limit import reset_rate_limiter
     from tools import geocoding, overpass, routing, tariffs
 
     geocoding.clear_geocode_cache()
     overpass.reset_overpass_state()
     routing.reset_routing_state()
     tariffs.reset_tariff_state()
+    reset_rate_limiter()
     get_settings.cache_clear()
     yield
     geocoding.clear_geocode_cache()
     overpass.reset_overpass_state()
     routing.reset_routing_state()
     tariffs.reset_tariff_state()
+    reset_rate_limiter()
     get_settings.cache_clear()
 
 

@@ -7,7 +7,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
 from ai_agent.state import Intent
-from backend.api import routes_agent
+from backend.api import routes_agent, routes_auth
+from backend.core.config import Settings
 from backend.core.security import hash_password, verify_password
 from backend.database.auth_repository import add_history_entry
 from backend.database.models import (
@@ -454,3 +455,28 @@ def test_anonymous_agent_ask_does_not_save_history(auth_env, monkeypatch):
             session.scalar(select(func.count()).select_from(UserHistoryRecord))
             == 0
         )
+
+
+def test_session_cookie_is_secure_in_production(auth_env, monkeypatch):
+    client, _ = auth_env
+    production = Settings(
+        app_env="production",
+        auth_cookie_secure=False,
+        auth_cookie_name="smart_tourism_session",
+        auth_session_duration_hours=24,
+    )
+    monkeypatch.setattr(routes_auth, "get_settings", lambda: production)
+
+    response = _signup(client, email="prod@example.com")
+    assert response.status_code == 201
+    set_cookie = response.headers.get("set-cookie", "")
+    assert "HttpOnly" in set_cookie
+    assert "Secure" in set_cookie
+    assert "SameSite=lax" in set_cookie
+
+    logout = client.post(
+        "/api/auth/logout",
+        headers=_auth_header(response.json()["access_token"]),
+    )
+    assert logout.status_code == 200
+    assert "Secure" in logout.headers.get("set-cookie", "")

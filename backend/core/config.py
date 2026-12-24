@@ -32,6 +32,13 @@ class Settings(BaseSettings):
     api_host: str = "0.0.0.0"
     api_port: int = 8000
 
+    # Observabilité et protection de l'API
+    log_level: str = "INFO"
+    log_json: bool = False
+    rate_limit_enabled: bool = True
+    rate_limit_requests: int = 120
+    rate_limit_window_seconds: int = 60
+
     # Google Gemini
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"

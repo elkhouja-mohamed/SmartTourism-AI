@@ -11,6 +11,7 @@ from ai_agent.memory import (
 )
 from backend.api.agent_turn import execute_agent_turn
 from backend.api.dependencies import CurrentUser, DbSession
+from backend.core.errors import INTERNAL_ERROR_DETAIL
 from backend.database.conversation_repository import (
     create_conversation,
     delete_conversation,
@@ -178,7 +179,7 @@ def send_conversation_message(
         logger.exception("Erreur lors de l'exécution de l'agent conversationnel")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Erreur interne de l'agent: {exc}",
+            detail=INTERNAL_ERROR_DETAIL,
         ) from exc
 
     return ConversationReplyResponse(

@@ -12,6 +12,7 @@ from backend.api.agent_turn import (
     intent_value,
 )
 from backend.api.dependencies import DbSession, OptionalCurrentUser
+from backend.core.errors import INTERNAL_ERROR_DETAIL
 from backend.database.auth_repository import add_history_entry
 from backend.database.conversation_repository import (
     add_message,
@@ -81,7 +82,7 @@ def ask_agent(
         logger.exception("Erreur lors de l'exécution de l'agent")
         raise HTTPException(
             status_code=500,
-            detail=f"Erreur interne de l'agent: {exc}",
+            detail=INTERNAL_ERROR_DETAIL,
         ) from exc
 
     intent = intent_value(state)

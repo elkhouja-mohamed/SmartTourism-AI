@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 
 from ai_agent.state import Intent
 from backend.api import routes_planning
+from backend.core.errors import INTERNAL_ERROR_DETAIL
 from backend.database.models import (
     ConversationMessageRecord,
     ConversationRecord,
@@ -373,7 +374,8 @@ def test_planning_error_does_not_leave_orphan_conversation(planning_env, monkeyp
         headers=headers,
     )
     assert response.status_code == 500
-    assert "Agent indisponible" in response.json()["detail"]
+    assert response.json()["detail"] == INTERNAL_ERROR_DETAIL
+    assert "Agent indisponible" not in response.text
     with session_scope(factory) as session:
         assert session.scalar(select(func.count()).select_from(ConversationRecord)) == 0
         assert (

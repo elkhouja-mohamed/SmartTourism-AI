@@ -16,6 +16,7 @@ from loguru import logger
 from ai_agent.graph import run_agent
 from backend.api.agent_turn import execute_agent_turn
 from backend.api.dependencies import CurrentUser, DbSession
+from backend.core.errors import INTERNAL_ERROR_DETAIL
 from backend.database.conversation_repository import (
     create_conversation,
     delete_conversation,
@@ -110,7 +111,7 @@ def _run_turn(
                 db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Erreur interne de l'agent: {exc}",
+            detail=INTERNAL_ERROR_DETAIL,
         ) from exc
 
 

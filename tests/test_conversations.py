@@ -8,6 +8,7 @@ from ai_agent.graph import get_thread_state
 from ai_agent.memory import conversation_thread_id
 from ai_agent.state import Intent
 from backend.api import routes_conversations
+from backend.core.errors import INTERNAL_ERROR_DETAIL
 from backend.database.conversation_repository import add_message, get_conversation
 from backend.database.models import (
     AgentCheckpointRecord,
@@ -267,7 +268,8 @@ def test_agent_error_does_not_persist_orphan_messages(
         headers=alice,
     )
     assert response.status_code == 500
-    assert "Agent indisponible" in response.json()["detail"]
+    assert response.json()["detail"] == INTERNAL_ERROR_DETAIL
+    assert "Agent indisponible" not in response.text
 
     detail = client.get(
         f"/api/conversations/{conversation_id}",

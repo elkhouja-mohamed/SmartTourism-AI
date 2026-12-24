@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from sqlalchemy.exc import IntegrityError
 
 from backend.api.dependencies import CurrentUser, DbSession, extract_session_token
-from backend.core.config import get_settings
+from backend.core.config import Settings, get_settings
 from backend.core.security import hash_password, verify_password
 from backend.database.auth_repository import (
     create_user,
@@ -38,8 +38,15 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 _DUMMY_PASSWORD_HASH = hash_password("smart-tourism-timing-protection")
 
 
+def _cookie_secure(settings: Settings) -> bool:
+    """Force le drapeau Secure en production, même si la variable est false."""
+    return bool(settings.auth_cookie_secure) or (
+        settings.app_env.strip().lower() in {"production", "prod"}
+    )
+
+
 def _set_session_cookie(response: Response, token: str, expires_at: datetime) -> None:
-    """Pose le cookie HttpOnly de session."""
+    """Pose le cookie HttpOnly de session (Secure en production)."""
     settings = get_settings()
     max_age = max(0, int((expires_at - utc_now()).total_seconds()))
     response.set_cookie(
@@ -47,7 +54,7 @@ def _set_session_cookie(response: Response, token: str, expires_at: datetime) ->
         value=token,
         max_age=max_age,
         httponly=True,
-        secure=settings.auth_cookie_secure,
+        secure=_cookie_secure(settings),
         samesite="lax",
         path="/",
     )
@@ -153,7 +160,13 @@ def logout(
         db.commit()
 
     settings = get_settings()
-    response.delete_cookie(key=settings.auth_cookie_name, path="/")
+    response.delete_cookie(
+        key=settings.auth_cookie_name,
+        path="/",
+        httponly=True,
+        secure=_cookie_secure(settings),
+        samesite="lax",
+    )
     return LogoutResponse(message="Vous êtes déconnecté.")
 
 
