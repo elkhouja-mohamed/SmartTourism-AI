@@ -20,19 +20,37 @@ DEFAULT_DAILY_FOOD = 30.0
 DEFAULT_DAILY_ACTIVITIES = 20.0
 DEFAULT_DAILY_TRANSPORT = 10.0
 
+SUPPORTED_CURRENCIES = ("MAD", "EUR", "USD", "GBP", "CHF", "CAD")
+DEFAULT_CURRENCY = "MAD"
+
 _CURRENCY_ALIASES = {
     "€": "EUR",
     "eur": "EUR",
     "euro": "EUR",
     "euros": "EUR",
     "$": "USD",
+    "us$": "USD",
     "usd": "USD",
     "dollar": "USD",
     "dollars": "USD",
     "mad": "MAD",
     "dh": "MAD",
+    "dhs": "MAD",
     "dirham": "MAD",
     "dirhams": "MAD",
+    "£": "GBP",
+    "gbp": "GBP",
+    "pound": "GBP",
+    "pounds": "GBP",
+    "livre": "GBP",
+    "livres": "GBP",
+    "chf": "CHF",
+    "franc suisse": "CHF",
+    "francs suisses": "CHF",
+    "cad": "CAD",
+    "c$": "CAD",
+    "dollar canadien": "CAD",
+    "dollars canadiens": "CAD",
 }
 
 _FREE_VALUES = {"gratuit", "gratuite", "free", "libre"}
@@ -48,7 +66,7 @@ class BudgetResult(BaseModel):
     destination: str
     days: int
     budget: float | None = None
-    currency: str = "EUR"
+    currency: str = ""
     retrieved_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     status: ResultStatus = "ok"
     budget_status: BudgetStatus = "unverified"
@@ -66,35 +84,59 @@ class BudgetResult(BaseModel):
         return self.model_dump(mode="json")
 
 
-def _normalize_currency(value: str | None) -> str | None:
+def normalize_currency(value: str | None) -> str | None:
+    """Normalise une devise supportée (symbole ou alias) en code ISO.
+
+    Retourne ``None`` pour une devise absente, vide ou non prise en charge :
+    aucun code par défaut n'est inventé.
+    """
     if value is None:
         return None
-    cleaned = value.strip().lower()
+    cleaned = str(value).strip()
     if not cleaned:
         return None
-    return _CURRENCY_ALIASES.get(cleaned, value.strip().upper())
+    alias = _CURRENCY_ALIASES.get(cleaned.lower())
+    if alias:
+        return alias
+    upper = cleaned.upper()
+    return upper if upper in SUPPORTED_CURRENCIES else None
 
 
 def _parse_price(
     price: Any,
     *,
     item_currency: str | None = None,
-    target_currency: str,
+    target_currency: str | None = None,
 ) -> tuple[float | None, str | None, bool]:
     """Retourne ``(montant, devise, convertible)`` sans jamais inventer.
 
-    Les fourchettes (``10-20``) et montants ambigus ne sont pas interprétés.
-    Un prix dans une autre devise n'est pas converti faute de taux de change
-    fiable fourni par la source.
+    Une devise cible absente ou non supportée, une devise d'élément explicite
+    mais inconnue ou un montant ambigu ne sont pas interprétés. Les fourchettes
+    (``10-20``) ne sont pas interprétées non plus. Un prix dans une autre
+    devise n'est pas converti faute de taux de change fiable fourni par la
+    source.
     """
-    currency = _normalize_currency(item_currency) or target_currency
+    target = normalize_currency(target_currency)
+    if target is None:
+        return None, None, False
+
+    raw_item_currency = (
+        str(item_currency).strip() if item_currency is not None else ""
+    )
+    if raw_item_currency:
+        item_normalized = normalize_currency(raw_item_currency)
+        if item_normalized is None:
+            return None, None, False
+    else:
+        item_normalized = None
+    currency = item_normalized or target
     if price is None or isinstance(price, bool):
         return None, currency, False
     if isinstance(price, (int, float)):
         amount = float(price)
         return (
             (amount, currency, True)
-            if currency == target_currency
+            if currency == target
             else (amount, currency, False)
         )
 
@@ -103,42 +145,38 @@ def _parse_price(
         return None, currency, False
     normalized = text.lower()
     if normalized in _FREE_VALUES:
-        return 0.0, target_currency, True
+        return 0.0, target, True
 
     match = re.fullmatch(
-        r"(\d+(?:[.,]\d+)?)\s*([A-Za-z€$]{0,6})?",
+        r"(\d+(?:[.,]\d+)?)\s*([A-Za-z€$£]{0,6})?",
         text,
     )
     if not match:
         return None, currency, False
     amount = float(match.group(1).replace(",", "."))
-    inline_currency = _normalize_currency(match.group(2))
-    if inline_currency and item_currency:
-        item_normalized = _normalize_currency(item_currency)
+    inline_token = (match.group(2) or "").strip()
+    if inline_token:
+        inline_currency = normalize_currency(inline_token)
+        if inline_currency is None:
+            return None, None, False
         if item_normalized and item_normalized != inline_currency:
             return None, inline_currency, False
         currency = inline_currency
-    elif inline_currency:
-        currency = inline_currency
-    convertible = currency == target_currency
+    convertible = currency == target
     return amount, currency, convertible
-
-
-def normalize_currency(value: str | None) -> str | None:
-    """Normalise une devise (symbole ou alias) en code ISO lisible."""
-    return _normalize_currency(value)
 
 
 def parse_price(
     price: Any,
     *,
     item_currency: str | None = None,
-    target_currency: str = "EUR",
+    target_currency: str | None = None,
 ) -> tuple[float | None, str | None, bool]:
     """Analyse un prix sans l'inventer ni convertir sans taux fiable.
 
-    Retourne ``(montant, devise, convertible)``. Un prix dans une autre devise
-    que la devise cible n'est pas converti (``convertible=False``).
+    Retourne ``(montant, devise, convertible)``. Une devise cible ou une devise
+    d'élément non supportée est rejetée. Un prix dans une autre devise que la
+    devise cible n'est pas converti (``convertible=False``).
     """
     return _parse_price(
         price,
@@ -185,12 +223,23 @@ def calculate_trip_budget(
         duration = int(days)
     except (TypeError, ValueError):
         duration = 0
-    target_currency = _normalize_currency(currency) or "EUR"
+    target_currency = normalize_currency(currency)
     budget_value = float(budget) if budget is not None else None
 
     errors: list[str] = []
     if not cleaned_destination:
         errors.append("Le nom de la destination est obligatoire.")
+    if target_currency is None:
+        supported = ", ".join(SUPPORTED_CURRENCIES)
+        if currency is None or str(currency).strip() == "":
+            errors.append(
+                f"La devise est obligatoire. Devises supportées : {supported}."
+            )
+        else:
+            errors.append(
+                f"Devise non prise en charge : {str(currency).strip()!r}. "
+                f"Devises supportées : {supported}."
+            )
     if duration < 1 or duration > 365:
         errors.append("La durée du séjour doit être comprise entre 1 et 365 jours.")
     if budget_value is not None and budget_value < 0:
@@ -201,7 +250,7 @@ def calculate_trip_budget(
             destination=cleaned_destination,
             days=duration,
             budget=budget_value,
-            currency=target_currency,
+            currency=target_currency or "",
             retrieved_at=retrieved_at,
             status="error",
             budget_status="unverified",

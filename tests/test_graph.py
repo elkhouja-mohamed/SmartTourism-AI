@@ -157,6 +157,8 @@ def test_graph_trip_planning_builds_itinerary(fake_tool_data):
     )
     assert state["intent"] == Intent.TRIP_PLANNING
     assert state["entities"]["duration_days"] == 2
+    assert state["program"]["currency"] == "MAD"
+    assert state["budget_report"]["currency"] == "MAD"
     assert "Jour 1" in state["response"]
     assert "Jour 2" in state["response"]
 

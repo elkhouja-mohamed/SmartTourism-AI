@@ -8,6 +8,7 @@ from loguru import logger
 
 from ai_agent.context import sanitize_history
 from ai_agent.llm import get_llm, llm_is_configured
+from tools.budget import DEFAULT_CURRENCY, normalize_currency
 from tools.normalization import (
     normalize_name_key,
     simplify_address,
@@ -333,3 +334,14 @@ def record_exchange(
         }
     )
     return cleaned[-max_messages:] if max_messages > 0 else cleaned
+
+
+def resolve_currency(value: Any) -> str:
+    """Retourne une devise supportée, sinon la devise par défaut de l'application.
+
+    Utilisé uniquement par les nœuds conversationnels lorsqu'aucune devise
+    n'est fournie (les outils budgétaires stricts exigent, eux, une devise
+    explicite et valide). La valeur par défaut documentée est ``MAD``.
+    """
+    normalized = normalize_currency(None if value is None else str(value))
+    return normalized or DEFAULT_CURRENCY

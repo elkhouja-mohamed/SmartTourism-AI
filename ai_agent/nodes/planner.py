@@ -14,6 +14,7 @@ import unicodedata
 from typing import Any
 
 from ai_agent.intent import extract_cuisine
+from ai_agent.nodes.helpers import resolve_currency
 from ai_agent.state import AgentState, Intent
 
 _CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
@@ -236,7 +237,7 @@ def plan_tools_node(state: AgentState) -> dict[str, Any]:
                     destination,
                     days=days,
                     budget=entities.get("budget"),
-                    currency=entities.get("currency"),
+                    currency=resolve_currency(entities.get("currency")),
                 ),
             ]
         )
@@ -251,7 +252,7 @@ def plan_tools_node(state: AgentState) -> dict[str, Any]:
                 destination,
                 days=days,
                 budget=entities.get("budget"),
-                currency=entities.get("currency"),
+                currency=resolve_currency(entities.get("currency")),
             )
         )
     elif intent in _INTENT_TO_CATEGORY:

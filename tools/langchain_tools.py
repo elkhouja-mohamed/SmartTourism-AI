@@ -11,7 +11,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.tools import BaseTool, tool
 from pydantic import Field
 
-from tools.budget import calculate_trip_budget as _calculate_trip_budget
+from tools.budget import SUPPORTED_CURRENCIES, calculate_trip_budget as _calculate_trip_budget
 from tools.search_tools import (
     search_accommodations as _search_accommodations,
 )
@@ -147,7 +147,13 @@ def calculate_trip_budget_tool(
     ] = None,
     currency: Annotated[
         str | None,
-        Field(description="Devise du budget (EUR, MAD, USD, ...)."),
+        Field(
+            description=(
+                "Devise du budget ("
+                + ", ".join(SUPPORTED_CURRENCIES)
+                + ")."
+            )
+        ),
     ] = None,
     items: Annotated[
         list[dict[str, Any]] | None,

@@ -269,6 +269,14 @@ def test_plan_trip_validates_payload(planning_env):
         ).status_code
         == 422
     )
+    assert (
+        client.post(
+            "/api/planning/plan",
+            json={"destination": "Marrakech", "days": 2, "currency": "ZZZ"},
+            headers=headers,
+        ).status_code
+        == 422
+    )
 
 
 def test_planning_is_isolated_between_users(planning_env, monkeypatch):
@@ -319,6 +327,18 @@ def test_budget_estimate_returns_structured_report(planning_env, monkeypatch):
         return state
 
     monkeypatch.setattr(routes_planning, "run_agent", fake_run_agent)
+
+    invalid = client.post(
+        "/api/planning/budget",
+        json={
+            "destination": "Marrakech",
+            "days": 2,
+            "budget": 1500,
+            "currency": "ZZZ",
+        },
+        headers=headers,
+    )
+    assert invalid.status_code == 422
 
     response = client.post(
         "/api/planning/budget",

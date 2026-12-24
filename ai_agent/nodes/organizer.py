@@ -13,6 +13,7 @@ from copy import deepcopy
 from datetime import UTC, datetime
 from typing import Any
 
+from ai_agent.nodes.helpers import resolve_currency
 from ai_agent.state import AgentState, Intent
 from planner.budget import calculate_planning_budget
 from planner.itinerary import attach_travel_plan, build_itinerary
@@ -521,12 +522,12 @@ def organize_results_node(state: AgentState) -> dict[str, Any]:
             updated_program = attach_travel_plan(
                 updated_program,
                 mode=updated_program.get("travel_mode"),
-                currency=str(updated_program.get("currency") or "EUR"),
+                currency=resolve_currency(updated_program.get("currency")),
             )
             updated_program = enrich_program_with_official_tariffs(
                 updated_program,
                 destination=str(updated_program.get("destination") or ""),
-                currency=str(updated_program.get("currency") or "EUR"),
+                currency=resolve_currency(updated_program.get("currency")),
             )
             updated_program["sources"] = _sources_from_program(updated_program)
         (
@@ -541,7 +542,7 @@ def organize_results_node(state: AgentState) -> dict[str, Any]:
             destination=str(updated_program.get("destination") or ""),
             days=int(updated_program.get("days") or 1),
             budget=updated_program.get("budget"),
-            currency=str(updated_program.get("currency") or "EUR"),
+            currency=resolve_currency(updated_program.get("currency")),
             auto_optimize=bool(modification_result.get("success")),
         )
         updates.update(
@@ -575,7 +576,7 @@ def organize_results_node(state: AgentState) -> dict[str, Any]:
                 days = max(1, int(entities.get("duration_days") or 3))
             except (TypeError, ValueError):
                 days = 3
-            currency = str(entities.get("currency") or "EUR")
+            currency = resolve_currency(entities.get("currency"))
             budget_value = entities.get("budget")
             budget = float(budget_value) if budget_value is not None else None
             program = build_program(

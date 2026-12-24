@@ -540,3 +540,57 @@ def test_resolve_transport_cost_only_returns_official_or_free_costs(
         )
         is None
     )
+
+
+def test_tariff_connectors_reject_missing_or_unsupported_currency(monkeypatch):
+    _install_settings(
+        monkeypatch,
+        official_tariffs_enabled=True,
+        official_tariff_feeds="",
+    )
+    calls = []
+    monkeypatch.setattr(
+        tariffs.httpx,
+        "get",
+        lambda *args, **kwargs: calls.append(args),
+    )
+
+    for currency in (None, "", "ZZZ"):
+        assert (
+            tariffs.lookup_official_tariff(
+                "Musée de Marrakech",
+                destination="Marrakech",
+                currency=currency,
+            )
+            is None
+        )
+        assert (
+            tariffs.find_website_offer(
+                {
+                    "name": "Musée de Marrakech",
+                    "category": "museum",
+                    "website": "https://musee.example/visite",
+                },
+                currency=currency,
+            )
+            is None
+        )
+        assert (
+            tariffs.resolve_transport_cost(
+                {"mode": "foot", "distance_km": 2.0},
+                destination="Marrakech",
+                currency=currency,
+            )
+            is None
+        )
+        enriched = tariffs.enrich_place_with_official_tariff(
+            {
+                "name": "Musée de Marrakech",
+                "category": "museum",
+                "website": "https://musee.example/visite",
+            },
+            destination="Marrakech",
+            currency=currency,
+        )
+        assert enriched.get("price") is None
+    assert calls == []

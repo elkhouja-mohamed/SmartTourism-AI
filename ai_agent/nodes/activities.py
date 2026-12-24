@@ -10,6 +10,7 @@ from ai_agent.nodes.helpers import (
     format_places_context,
     get_llm_from_config,
     invoke_llm_text,
+    resolve_currency,
 )
 from ai_agent.state import AgentState
 from tools.search_tools import search_activities
@@ -84,7 +85,7 @@ def activities_node(
     context = format_places_context(places)
     constraints = entities.get("constraints") or []
     budget = entities.get("budget")
-    currency = entities.get("currency") or "EUR"
+    currency = resolve_currency(entities.get("currency"))
     human_prompt = (
         f"Destination: {destination}\n"
         f"Demande: {state.get('query')}\n"

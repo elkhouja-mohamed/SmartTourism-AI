@@ -13,11 +13,12 @@ from typing import Any
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from loguru import logger
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ai_agent.context import sanitize_history
 from ai_agent.llm import get_llm, llm_is_configured
 from ai_agent.state import Intent
+from tools.budget import SUPPORTED_CURRENCIES, normalize_currency
 
 
 class QueryEntities(BaseModel):
@@ -35,7 +36,10 @@ class QueryEntities(BaseModel):
         default=None, ge=0, description="Montant du budget mentionné"
     )
     currency: str | None = Field(
-        default=None, description="Devise du budget (EUR, MAD, USD, ...)"
+        default=None,
+        description=(
+            "Devise du budget (" + ", ".join(SUPPORTED_CURRENCIES) + ")"
+        ),
     )
     interests: list[str] = Field(
         default_factory=list,
@@ -45,6 +49,12 @@ class QueryEntities(BaseModel):
         default_factory=list,
         description="Contraintes : petit budget, sans voiture, végétarien...",
     )
+
+    @field_validator("currency")
+    @classmethod
+    def clean_currency(cls, value: str | None) -> str | None:
+        """Ramène la devise à un code supporté ; une devise inconnue est ignorée."""
+        return normalize_currency(value)
 
 
 class IntentAnalysis(BaseModel):
@@ -207,7 +217,9 @@ _DESTINATION_STOPWORDS = _STOP_DESTINATIONS | {
     "très", "bien", "cher", "sympa", "proche", "loin", "centre", "ville",
     "demain", "aujourd", "hui", "week", "weekend", "jour", "jours", "nuit",
     "nuits", "semaine", "mois", "budget", "euro", "euros", "dirham",
-    "dirhams", "dh", "mad", "usd", "dollar", "dollars", "restaurant",
+    "dirhams", "dh", "dhs", "mad", "usd", "dollar", "dollars", "gbp",
+    "livre", "livres", "pound", "pounds", "chf", "franc", "francs",
+    "suisse", "suisses", "cad", "canadien", "canadiens", "restaurant",
     "restaurants", "resto", "hotel", "hotels", "hôtel", "hôtels", "riad",
     "riads", "activite", "activites", "activité", "activités", "musee",
     "musée", "musées", "monument", "monuments", "lieu", "lieux", "chose",
@@ -364,9 +376,11 @@ def extract_entities_from_rules(query: str) -> QueryEntities:
         if word_duration:
             entities.duration_days = _NUMBER_WORDS[word_duration.group(1)]
 
-    # Budget avec devise
+    # Budget avec devise explicite (toutes les devises prises en charge)
     budget_match = re.search(
-        r"(\d[\d\s.,]*)\s*(?:euros?|eur|€|mad|dh|dirhams?|usd|\$|dollars?)",
+        r"(\d[\d\s.,]*)\s*(?:euros?|eur|€|mad|dhs?|dirhams?|"
+        r"usd|\$|dollars?|gbp|£|pounds?|livres?|"
+        r"chf|francs?\s+suisses?|cad|c\$|dollars?\s+canadiens?)",
         normalized,
     )
     if not budget_match:
@@ -379,12 +393,35 @@ def extract_entities_from_rules(query: str) -> QueryEntities:
             entities.budget = float(raw)
         except ValueError:
             entities.budget = None
-        if "€" in normalized or "eur" in normalized or "euro" in normalized:
-            entities.currency = "EUR"
-        elif "mad" in normalized or "dirham" in normalized or re.search(r"\bdh\b", normalized):
-            entities.currency = "MAD"
-        elif "$" in normalized or "usd" in normalized or "dollar" in normalized:
-            entities.currency = "USD"
+        detected_currency = None
+        if "€" in normalized or re.search(r"\b(?:eur|euros?)\b", normalized):
+            detected_currency = "EUR"
+        elif re.search(
+            r"\b(?:mad|dhs?|dirhams?)\b",
+            normalized,
+        ):
+            detected_currency = "MAD"
+        elif "£" in normalized or re.search(
+            r"\b(?:gbp|pounds?|livres?)\b",
+            normalized,
+        ):
+            detected_currency = "GBP"
+        elif re.search(
+            r"\b(?:chf|francs?\s+suisses?)\b",
+            normalized,
+        ):
+            detected_currency = "CHF"
+        elif re.search(
+            r"(?:\bcad\b|c\$|dollars?\s+canadiens?)",
+            normalized,
+        ):
+            detected_currency = "CAD"
+        elif "$" in normalized or re.search(
+            r"\b(?:usd|dollars?)\b",
+            normalized,
+        ):
+            detected_currency = "USD"
+        entities.currency = detected_currency
 
     # Centres d'intérêt et contraintes
     for interest, keywords in _INTEREST_KEYWORDS.items():

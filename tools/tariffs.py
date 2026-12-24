@@ -101,7 +101,7 @@ def _explicit_price_currency(
             return normalized
     if isinstance(raw_price, str):
         match = re.fullmatch(
-            r"\s*(\d+(?:[.,]\d+)?)\s*([A-Za-z€$]{1,6})\s*",
+            r"\s*(\d+(?:[.,]\d+)?)\s*([A-Za-z€$£]{1,6})\s*",
             raw_price,
         )
         if match:
@@ -182,6 +182,11 @@ def _parse_entry(
         or normalized.get("price_currency")
         or None
     )
+    if (
+        declared_currency not in (None, "")
+        and normalize_currency(str(declared_currency)) is None
+    ):
+        return None
     currency = _explicit_price_currency(raw_price, declared_currency)
     if currency is None and not _is_free_value(raw_price):
         return None
@@ -305,10 +310,12 @@ def _get_feed_entries() -> list[dict[str, Any]]:
 def _quote_from_entry(
     entry: dict[str, Any],
     *,
-    currency: str,
+    currency: str | None,
     item_name: str | None = None,
 ) -> TariffQuote | None:
-    target_currency = normalize_currency(currency) or "EUR"
+    target_currency = normalize_currency(currency)
+    if target_currency is None:
+        return None
     amount, quote_currency, convertible = parse_price(
         entry["raw_price"],
         item_currency=entry.get("currency"),
@@ -360,9 +367,12 @@ def lookup_official_tariff(
     *,
     destination: str | None = None,
     category: str | None = None,
-    currency: str = "EUR",
+    currency: str | None = None,
 ) -> TariffQuote | None:
     """Cherche un tarif dans les flux officiels configurés (sans invention)."""
+    target_currency = normalize_currency(currency)
+    if target_currency is None:
+        return None
     name_key = _normalize_text(name)
     destination_key = _normalize_text(destination)
     category_key = _normalize_text(category)
@@ -397,7 +407,7 @@ def lookup_official_tariff(
             ):
                 # Accepter les catégories proches (museum/attraction...)
                 continue
-        quote = _quote_from_entry(entry, currency=currency, item_name=name)
+        quote = _quote_from_entry(entry, currency=target_currency, item_name=name)
         if quote is not None and quote.reliability in {"official", "official_website"}:
             return quote
     return None
@@ -448,9 +458,11 @@ _SCRIPT_JSONLD_RE = re.compile(
 def _parse_website_offers(
     text: str,
     *,
-    currency: str,
+    currency: str | None,
 ) -> tuple[float, str] | None:
-    target_currency = normalize_currency(currency) or "EUR"
+    target_currency = normalize_currency(currency)
+    if target_currency is None:
+        return None
     candidates: list[dict[str, Any]] = []
     for block in _SCRIPT_JSONLD_RE.findall(text or ""):
         try:
@@ -497,9 +509,12 @@ def _parse_website_offers(
 def find_website_offer(
     place: dict[str, Any],
     *,
-    currency: str,
+    currency: str | None,
 ) -> TariffQuote | None:
     """Lit une offre tarifaire structurée sur le site officiel d'un lieu."""
+    target_currency = normalize_currency(currency)
+    if target_currency is None:
+        return None
     settings = get_settings()
     if not settings.official_tariffs_enabled:
         return None
@@ -508,7 +523,7 @@ def find_website_offer(
         return None
     url = str(website).strip()
     now = time.monotonic()
-    cache_key = f"{url}|{normalize_currency(currency) or 'EUR'}"
+    cache_key = f"{url}|{target_currency}"
     with _CACHE_LOCK:
         cached = _WEBSITE_CACHE.get(cache_key)
         if cached and cached[0] > now:
@@ -526,7 +541,7 @@ def find_website_offer(
             },
         )
         response.raise_for_status()
-        parsed = _parse_website_offers(response.text, currency=currency)
+        parsed = _parse_website_offers(response.text, currency=target_currency)
         if parsed is not None:
             amount, detected_currency = parsed
             final_url = str(getattr(response, "url", None) or url)
@@ -728,7 +743,9 @@ def resolve_transport_cost(
       Sinon ``None`` : aucun coût n'est inventé.
     """
     mode = str(leg.get("mode") or "foot").lower()
-    target_currency = normalize_currency(currency) or "EUR"
+    target_currency = normalize_currency(currency)
+    if target_currency is None:
+        return None
     if mode == "foot":
         return {
             "amount": 0.0,

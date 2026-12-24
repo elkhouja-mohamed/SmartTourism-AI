@@ -37,7 +37,7 @@ CONSTRAINT_OPTIONS = [
     "Accessible",
     "Familial",
 ]
-CURRENCIES = ["MAD", "EUR", "USD", "GBP"]
+CURRENCIES = ["MAD", "EUR", "USD", "GBP", "CHF", "CAD"]
 
 
 def normalize_plan(data: dict[str, Any] | None) -> dict[str, Any] | None:

@@ -5,7 +5,11 @@ from typing import Any
 from langchain_core.runnables import RunnableConfig
 
 from ai_agent.context import format_history_context
-from ai_agent.nodes.helpers import get_llm_from_config, invoke_llm_text
+from ai_agent.nodes.helpers import (
+    get_llm_from_config,
+    invoke_llm_text,
+    resolve_currency,
+)
 from ai_agent.state import AgentState
 
 _SYSTEM_PROMPT = """Tu es un agent d'estimation budgétaire pour voyages.
@@ -54,7 +58,7 @@ def budget_node(
     destination = entities.get("destination")
     duration = entities.get("duration_days")
     budget = entities.get("budget")
-    currency = entities.get("currency") or "EUR"
+    currency = resolve_currency(entities.get("currency"))
 
     if not destination:
         return {

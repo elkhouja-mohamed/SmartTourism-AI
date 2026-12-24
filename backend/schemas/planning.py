@@ -7,9 +7,8 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from backend.schemas.agent import AgentResponse
 from backend.schemas.conversation import ConversationSummaryResponse
+from tools.budget import DEFAULT_CURRENCY, SUPPORTED_CURRENCIES
 from tools.models import Place
-
-SUPPORTED_CURRENCIES = ("MAD", "EUR", "USD", "GBP", "CHF", "CAD")
 
 
 class TripPlanRequest(BaseModel):
@@ -18,7 +17,7 @@ class TripPlanRequest(BaseModel):
     destination: str = Field(min_length=2, max_length=255)
     days: int = Field(default=3, ge=1, le=30)
     budget: float | None = Field(default=None, ge=0, le=10_000_000)
-    currency: str = Field(default="MAD", min_length=3, max_length=3)
+    currency: str = Field(default=DEFAULT_CURRENCY, min_length=3, max_length=3)
     interests: list[str] = Field(default_factory=list, max_length=10)
     constraints: list[str] = Field(default_factory=list, max_length=10)
     conversation_id: int | None = Field(default=None, ge=1)
@@ -38,6 +37,11 @@ class TripPlanRequest(BaseModel):
         cleaned = value.strip().upper()
         if len(cleaned) != 3 or not cleaned.isalpha():
             raise ValueError("La devise doit être un code ISO à 3 lettres (MAD, EUR...).")
+        if cleaned not in SUPPORTED_CURRENCIES:
+            raise ValueError(
+                "Devise non prise en charge. Devises supportées : "
+                + ", ".join(SUPPORTED_CURRENCIES)
+            )
         return cleaned
 
     @field_validator("interests", "constraints")
@@ -61,7 +65,7 @@ class BudgetEstimateRequest(BaseModel):
     destination: str = Field(min_length=2, max_length=255)
     days: int = Field(default=3, ge=1, le=30)
     budget: float | None = Field(default=None, ge=0, le=10_000_000)
-    currency: str = Field(default="MAD", min_length=3, max_length=3)
+    currency: str = Field(default=DEFAULT_CURRENCY, min_length=3, max_length=3)
     conversation_id: int | None = Field(default=None, ge=1)
 
     @field_validator("destination")
@@ -78,6 +82,11 @@ class BudgetEstimateRequest(BaseModel):
         cleaned = value.strip().upper()
         if len(cleaned) != 3 or not cleaned.isalpha():
             raise ValueError("La devise doit être un code ISO à 3 lettres (MAD, EUR...).")
+        if cleaned not in SUPPORTED_CURRENCIES:
+            raise ValueError(
+                "Devise non prise en charge. Devises supportées : "
+                + ", ".join(SUPPORTED_CURRENCIES)
+            )
         return cleaned
 
 

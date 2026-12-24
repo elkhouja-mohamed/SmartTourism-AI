@@ -12,6 +12,7 @@ from ai_agent.nodes.helpers import (
     get_llm_from_config,
     invoke_llm_text,
     record_exchange,
+    resolve_currency,
 )
 from ai_agent.nodes.organizer import program_items
 from ai_agent.state import AgentState, Intent
@@ -113,7 +114,7 @@ def _format_budget_lines(report: dict[str, Any] | None) -> list[str]:
     if report.get("status") == "error":
         errors = report.get("errors") or []
         return ["Budget : " + (" ".join(str(error) for error in errors) or "calcul impossible.")]
-    currency = report.get("currency") or "EUR"
+    currency = resolve_currency(report.get("currency"))
     lines: list[str] = []
     known_total = report.get("known_total")
     missing = report.get("missing_price_items") or []
@@ -247,7 +248,7 @@ def _fallback_budget(state: AgentState) -> str:
     entities = state.get("entities") or {}
     destination = str(entities.get("destination") or "votre destination")
     days = int(entities.get("duration_days") or 3)
-    currency = str(entities.get("currency") or "EUR")
+    currency = resolve_currency(entities.get("currency"))
     report = state.get("budget_report")
     lines = [
         f"Estimation budgétaire pour {days} jour(s) à {destination} ({currency}) :"
@@ -381,7 +382,7 @@ def _human_prompt(state: AgentState) -> str:
     destination = entities.get("destination") or "non précisée"
     days = entities.get("duration_days") or "non précisée"
     budget = entities.get("budget")
-    currency = entities.get("currency") or "EUR"
+    currency = resolve_currency(entities.get("currency"))
     places = state.get("places") or []
     program = state.get("program")
     budget_lines = _format_budget_lines(state.get("budget_report"))

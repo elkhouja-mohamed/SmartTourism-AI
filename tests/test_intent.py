@@ -148,3 +148,26 @@ def test_analyze_query_falls_back_when_llm_errors():
     assert analysis.intent == Intent.RESTAURANTS
     assert analysis.source == "rules"
     assert analysis.entities.destination == "Lyon"
+
+
+def test_rules_detect_all_supported_currencies():
+    cases = [
+        ("Planifie 2 jours à Marrakech avec 500 £", "GBP"),
+        ("Planifie 2 jours à Genève avec 800 CHF", "CHF"),
+        ("Planifie 2 jours à Montréal avec 900 CAD", "CAD"),
+        ("Planifie 2 jours à New York avec 1 000 USD", "USD"),
+        ("Planifie 2 jours à Marrakech avec 1 500 DHS", "MAD"),
+        ("Planifie 2 jours à Rome avec 700 €", "EUR"),
+    ]
+    for query, expected in cases:
+        analysis = classify_intent_by_rules(query)
+        assert analysis.entities.currency == expected, query
+        assert analysis.entities.budget is not None, query
+
+
+def test_entities_currency_is_normalized_or_dropped():
+    assert QueryEntities(currency="€").currency == "EUR"
+    assert QueryEntities(currency=" dhs ").currency == "MAD"
+    assert QueryEntities(currency="GBP").currency == "GBP"
+    assert QueryEntities(currency="XYZ").currency is None
+    assert QueryEntities(currency="").currency is None
