@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 DEFAULT_DAILY_LODGING = 60.0
 DEFAULT_DAILY_FOOD = 30.0
 DEFAULT_DAILY_ACTIVITIES = 20.0
+DEFAULT_DAILY_TRANSPORT = 10.0
 
 _CURRENCY_ALIASES = {
     "€": "EUR",
@@ -123,6 +124,29 @@ def _parse_price(
     return amount, currency, convertible
 
 
+def normalize_currency(value: str | None) -> str | None:
+    """Normalise une devise (symbole ou alias) en code ISO lisible."""
+    return _normalize_currency(value)
+
+
+def parse_price(
+    price: Any,
+    *,
+    item_currency: str | None = None,
+    target_currency: str = "EUR",
+) -> tuple[float | None, str | None, bool]:
+    """Analyse un prix sans l'inventer ni convertir sans taux fiable.
+
+    Retourne ``(montant, devise, convertible)``. Un prix dans une autre devise
+    que la devise cible n'est pas converti (``convertible=False``).
+    """
+    return _parse_price(
+        price,
+        item_currency=item_currency,
+        target_currency=target_currency,
+    )
+
+
 def _item_label(item: dict[str, Any], index: int) -> str:
     name = str(item.get("name") or "").strip()
     category = str(item.get("category") or "").strip()
@@ -211,13 +235,35 @@ def calculate_trip_budget(
             continue
         has_known = True
         total += amount
+        source_url = item.get("price_source_url") or item.get("source_url")
+        source_name = (
+            item.get("price_source_name")
+            or item.get("source_name")
+            or item.get("source")
+        )
+        reliability = item.get("price_reliability")
+        if not reliability:
+            if not source_url:
+                reliability = "unverified"
+            elif "openstreetmap.org" in str(source_url):
+                reliability = "open_data"
+            else:
+                reliability = "declared"
         known_items.append(
             {
                 "name": label,
                 "category": item.get("category"),
                 "price": amount,
                 "currency": target_currency,
-                "source_url": item.get("source_url"),
+                "source_url": source_url,
+                "source_name": source_name,
+                "price_source": item.get("price_source") or reliability,
+                "reliability": reliability,
+                "verified": bool(source_url) or amount == 0.0,
+                "retrieved_at": (
+                    item.get("price_retrieved_at")
+                    or item.get("retrieved_at")
+                ),
             }
         )
 
@@ -249,18 +295,21 @@ def calculate_trip_budget(
     lodging = round(DEFAULT_DAILY_LODGING * duration, 2)
     food = round(DEFAULT_DAILY_FOOD * duration, 2)
     activities = round(DEFAULT_DAILY_ACTIVITIES * duration, 2)
-    estimate_total = round(lodging + food + activities, 2)
+    transport = round(DEFAULT_DAILY_TRANSPORT * duration, 2)
+    estimate_total = round(lodging + food + activities + transport, 2)
     indicative_estimate = {
         "currency": target_currency,
         "days": duration,
         "lodging": lodging,
         "food": food,
         "activities": activities,
+        "transport": transport,
         "total": estimate_total,
         "assumptions": {
             "daily_lodging": DEFAULT_DAILY_LODGING,
             "daily_food": DEFAULT_DAILY_FOOD,
             "daily_activities": DEFAULT_DAILY_ACTIVITIES,
+            "daily_transport": DEFAULT_DAILY_TRANSPORT,
         },
         "is_estimate": True,
         "note": (

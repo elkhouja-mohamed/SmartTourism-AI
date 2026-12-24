@@ -292,14 +292,15 @@ def append_sources(
     link_lines: list[str] = []
     seen_urls: set[str] = set()
     for place in places:
-        source_url = place.get("source_url")
+        source_url = place.get("price_source_url") or place.get("source_url")
         if not isinstance(source_url, str) or not source_url:
             continue
         if source_url in seen_urls or source_url in response:
             continue
         seen_urls.add(source_url)
         source_name = str(
-            place.get("source_name")
+            place.get("price_source_name")
+            or place.get("source_name")
             or place.get("source")
             or "OpenStreetMap"
         )

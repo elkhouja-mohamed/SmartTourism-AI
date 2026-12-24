@@ -69,6 +69,23 @@ def _build_result(
             )
         if not place.source_name:
             updates["source_name"] = place.source or "OpenStreetMap"
+        if place.price:
+            source_url = updates.get("source_url", place.source_url)
+            source_name = updates.get("source_name", place.source_name)
+            if not place.price_source_url and source_url:
+                updates["price_source_url"] = source_url
+            if not place.price_source_name and source_name:
+                updates["price_source_name"] = source_name
+            if not place.price_retrieved_at:
+                updates["price_retrieved_at"] = retrieved_at
+            if not place.price_source:
+                updates["price_source"] = "source_declared"
+            if not place.price_reliability:
+                updates["price_reliability"] = (
+                    "open_data"
+                    if "openstreetmap.org" in str(source_url or "")
+                    else "declared"
+                )
         enriched.append(place.model_copy(update=updates) if updates else place)
 
     sources: list[ToolSource] = []
@@ -149,8 +166,11 @@ def _run_search(
             [],
             status="error",
             errors=[
-                "Destination introuvable ou service de géocodage "
-                f"temporairement indisponible via Nominatim : {cleaned_destination}."
+                (
+                    "Destination introuvable ou service de géocodage "
+                    "temporairement indisponible via Nominatim : "
+                    f"{cleaned_destination}."
+                )
             ],
         )
 

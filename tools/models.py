@@ -34,6 +34,13 @@ class Place(BaseModel):
     cuisine: str | None = None
     price: str | None = None
     price_currency: str | None = None
+    # Traçabilité et fiabilité du prix lorsqu'une source le fournit ou qu'un
+    # connecteur tarifaire officiel l'a vérifié/ajouté.
+    price_source: str | None = None
+    price_source_name: str | None = None
+    price_source_url: str | None = None
+    price_retrieved_at: datetime | None = None
+    price_reliability: str | None = None
     availability: str | None = None
     source: str = Field(default="openstreetmap")
     source_name: str | None = None

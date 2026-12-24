@@ -161,6 +161,12 @@ def _search_items(tool_results: list[dict[str, Any]]) -> list[dict[str, Any]]:
                         "price",
                         "price_currency",
                         "source_url",
+                        "source_name",
+                        "price_source",
+                        "price_source_name",
+                        "price_source_url",
+                        "price_retrieved_at",
+                        "price_reliability",
                     )
                 }
             )
