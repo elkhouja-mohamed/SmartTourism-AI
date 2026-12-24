@@ -52,6 +52,23 @@ class Settings(BaseSettings):
     overpass_radius_meters: int = 3000
     tourism_max_radius_meters: int = 15000
 
+    # Itinéraires réels (routage OSRM/OpenStreetMap) et mode de déplacement
+    routing_enabled: bool = True
+    routing_car_url: str = "https://router.project-osrm.org"
+    routing_foot_url: str = "https://routing.openstreetmap.de/routed-foot"
+    routing_bike_url: str = "https://routing.openstreetmap.de/routed-bike"
+    routing_timeout_seconds: float = 4.0
+    routing_cache_ttl_seconds: int = 6 * 60 * 60
+    routing_cooldown_seconds: float = 60.0
+    default_travel_mode: str = "foot"
+
+    # Connecteurs tarifaires officiels (flux JSON/CSV ou sites officiels)
+    official_tariffs_enabled: bool = True
+    official_tariff_feeds: str = ""
+    official_tariff_timeout_seconds: float = 4.0
+    official_tariff_cache_ttl_seconds: int = 6 * 60 * 60
+    official_tariff_max_lookups: int = 4
+
     # Base de données (préparée pour les étapes suivantes)
     db_host: str = "localhost"
     db_port: int = 5432
