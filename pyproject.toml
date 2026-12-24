@@ -11,6 +11,7 @@ select = ["E4", "E7", "E9", "F"]
 # Ces deux points d'entrée ajoutent la racine du projet à sys.path avant les imports locaux.
 "frontend/app.py" = ["E402"]
 "scripts/migrate_sqlite_to_postgres.py" = ["E402"]
+"migrations/env.py" = ["E402"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -17,6 +17,7 @@ argon2-cffi
 # Base de données
 sqlalchemy
 psycopg[binary]
+alembic
 
 # Interface
 streamlit
