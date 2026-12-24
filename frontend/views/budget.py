@@ -80,7 +80,7 @@ def render_budget_page(
     st.divider()
     st.subheader("Estimer un budget")
     with st.container(border=True), st.form("budget_estimate_form"):
-        columns = st.columns([1.5, 0.8, 0.9, 0.8])
+        columns = st.columns([1.3, 0.65, 0.65, 0.85, 0.8])
         destination = columns[0].text_input(
             "Destination",
             placeholder="Marrakech, Paris...",
@@ -94,12 +94,19 @@ def render_budget_page(
             step=1,
             key="budget_days",
         )
-        budget_enabled = columns[2].checkbox(
+        adults = columns[2].number_input(
+            "Adultes",
+            min_value=1,
+            max_value=9,
+            value=1,
+            step=1,
+        )
+        budget_enabled = columns[3].checkbox(
             "Budget défini",
             value=True,
             key="budget_enabled",
         )
-        currency = columns[3].selectbox(
+        currency = columns[4].selectbox(
             "Devise",
             options=CURRENCIES,
             key="budget_currency",
@@ -112,6 +119,9 @@ def render_budget_page(
             step=100.0,
             key="budget_amount",
         )
+        date_columns = st.columns(2)
+        check_in = date_columns[0].date_input("Arrivée (facultatif)", value=None)
+        check_out = date_columns[1].date_input("Départ (facultatif)", value=None)
         submitted = st.form_submit_button(
             "Estimer le budget",
             type="primary",
@@ -121,7 +131,12 @@ def render_budget_page(
 
     if submitted:
         cleaned = destination.strip()
-        if len(cleaned) < 2:
+        stay_days = (check_out - check_in).days if check_in and check_out else int(days)
+        if (check_in is None) != (check_out is None):
+            st.warning("Renseignez les deux dates ou aucune.")
+        elif check_in and check_out and stay_days != int(days):
+            st.warning("La durée doit correspondre au nombre de nuits entre ces dates.")
+        elif len(cleaned) < 2:
             st.warning("Veuillez saisir une destination valide.")
         else:
             with st.spinner("Calcul de l'estimation budgétaire..."):
@@ -130,8 +145,11 @@ def render_budget_page(
                         token,
                         destination=cleaned,
                         days=int(days),
+                        adults=int(adults),
                         budget=float(budget) if budget_enabled else None,
                         currency=currency,
+                        check_in_date=check_in.isoformat() if check_in else None,
+                        check_out_date=check_out.isoformat() if check_out else None,
                     )
                 except api_client.ApiError as exc:
                     if exc.status_code == 401:

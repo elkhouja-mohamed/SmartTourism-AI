@@ -72,9 +72,16 @@ class Settings(BaseSettings):
     # Connecteurs tarifaires officiels (flux JSON/CSV ou sites officiels)
     official_tariffs_enabled: bool = True
     official_tariff_feeds: str = ""
+    official_tariff_api_key: str = ""
     official_tariff_timeout_seconds: float = 4.0
     official_tariff_cache_ttl_seconds: int = 6 * 60 * 60
     official_tariff_max_lookups: int = 4
+
+    # Fournisseurs commerciaux indépendants de Gemini (facultatifs).
+    amadeus_api_key: str = ""
+    amadeus_api_secret: str = ""
+    amadeus_environment: str = "test"
+    openexchangerates_app_id: str = ""
 
     # Base de données (préparée pour les étapes suivantes)
     db_host: str = "localhost"

@@ -80,7 +80,7 @@ def test_threaded_planning_persists_program_and_modification(fake_tools):
         assert day["accommodation"]
         assert day["activity"]
     assert first["budget_report"]["budget_status"] == "unverified"
-    assert first["budget_report"]["indicative_status"] == "within_budget"
+    assert first["budget_report"]["indicative_status"] is None
     assert "Jour 1" in first["response"]
     assert "MAD" in first["response"]
     assert has_checkpoint(saver, user_id=1, conversation_id=10)

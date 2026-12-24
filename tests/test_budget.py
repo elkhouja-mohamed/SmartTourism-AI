@@ -19,6 +19,7 @@ def test_currency_normalization_and_strict_price_parsing():
     assert normalize_currency(None) is None
 
     assert parse_price("20", target_currency=None) == (None, None, False)
+    assert parse_price("20", target_currency="MAD") == (None, None, False)
     assert parse_price("20", target_currency="ZZZ") == (None, None, False)
     assert parse_price("20 ZZZ", target_currency="MAD") == (None, None, False)
     assert parse_price(
@@ -67,4 +68,22 @@ def test_calculate_trip_budget_requires_supported_currency():
     assert supported.currency == "GBP"
     assert supported.known_total == 30.0
     assert supported.known_items[0]["currency"] == "GBP"
+
+
+def test_missing_source_prices_do_not_generate_generic_cost_estimates():
+    result = calculate_trip_budget(
+        "Marrakech",
+        days=4,
+        budget=1000,
+        currency="MAD",
+        items=[
+            {"name": "Hébergement", "category": "hotel", "price": None},
+            {"name": "Repas", "category": "restaurant", "price": None},
+        ],
+    )
+
+    assert result.indicative_estimate is None
+    assert result.indicative_status is None
+    assert result.budget_status == "unverified"
+    assert len(result.missing_price_items) == 2
 

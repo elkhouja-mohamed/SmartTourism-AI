@@ -99,6 +99,15 @@ def _merge_with_conversation_context(
         constraints=list(
             dict.fromkeys([*current.constraints, *previous.constraints])
         ),
+        check_in_date=(
+            current.check_in_date
+            or (None if destination_changed else previous.check_in_date)
+        ),
+        check_out_date=(
+            current.check_out_date
+            or (None if destination_changed else previous.check_out_date)
+        ),
+        adults=current.adults or (None if destination_changed else previous.adults),
     )
 
 _FRENCH_MARKERS = {

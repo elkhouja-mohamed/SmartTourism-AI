@@ -246,14 +246,22 @@ def plan_tools_node(state: AgentState) -> dict[str, Any]:
             days = max(1, int(entities.get("duration_days") or 3))
         except (TypeError, ValueError):
             days = 3
-        calls.append(
-            _search_call(
-                "calculate_trip_budget",
-                destination,
-                days=days,
-                budget=entities.get("budget"),
-                currency=resolve_currency(entities.get("currency")),
-            )
+        calls.extend(
+            [
+                _search_call("search_tourist_places", destination, limit=min(20, max(8, days * 2))),
+                _search_call("search_restaurants", destination, cuisine=extract_cuisine(query), limit=min(20, max(6, days * 2))),
+                _search_call("search_accommodations", destination, limit=min(12, max(4, days))),
+                _search_call("search_activities", destination, interests=list(entities.get("interests") or []) or None, limit=min(20, max(6, days * 2))),
+                _search_call(
+                    "calculate_trip_budget",
+                    destination,
+                    days=days,
+                    budget=entities.get("budget"),
+                    currency=resolve_currency(entities.get("currency")),
+                    check_in_date=entities.get("check_in_date"),
+                    check_out_date=entities.get("check_out_date"),
+                ),
+            ]
         )
     elif intent in _INTENT_TO_CATEGORY:
         primary = _INTENT_TO_CATEGORY[intent]

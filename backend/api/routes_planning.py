@@ -37,12 +37,19 @@ router = APIRouter(prefix="/api/planning", tags=["planning"])
 
 def _planning_query(payload: TripPlanRequest) -> str:
     """Traduit le formulaire structuré en demande compréhensible par l'agent."""
+    adults_label = "adulte" if payload.adults == 1 else "adultes"
     parts = [
-        f"Organise-moi un séjour de {payload.days} jour(s) à {payload.destination}"
+        f"Organise-moi un séjour de {payload.days} jour(s) à {payload.destination} "
+        f"pour {payload.adults} {adults_label}"
     ]
     if payload.budget is not None:
         parts.append(
             f"avec un budget de {payload.budget:g} {payload.currency}"
+        )
+    if payload.check_in_date and payload.check_out_date:
+        parts.append(
+            f"Dates du séjour : {payload.check_in_date.isoformat()} "
+            f"au {payload.check_out_date.isoformat()}"
         )
     if payload.interests:
         parts.append("Centres d'intérêt : " + ", ".join(payload.interests))
@@ -53,11 +60,18 @@ def _planning_query(payload: TripPlanRequest) -> str:
 
 def _budget_query(payload: BudgetEstimateRequest) -> str:
     """Construit une demande d'estimation budgétaire."""
+    adults_label = "adulte" if payload.adults == 1 else "adultes"
     parts = [
-        f"Combien coûte un séjour de {payload.days} jour(s) à {payload.destination}"
+        f"Combien coûte un séjour de {payload.days} jour(s) à {payload.destination} "
+        f"pour {payload.adults} {adults_label}"
     ]
     if payload.budget is not None:
         parts.append(f"avec un budget de {payload.budget:g} {payload.currency}")
+    if payload.check_in_date and payload.check_out_date:
+        parts.append(
+            f"Dates du séjour : {payload.check_in_date.isoformat()} "
+            f"au {payload.check_out_date.isoformat()}"
+        )
     return " ".join(parts) + " ?"
 
 

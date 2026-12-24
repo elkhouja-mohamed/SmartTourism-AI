@@ -3,8 +3,8 @@
 Le calcul distingue strictement :
 - les prix **explicitement fournis** par une source (ex. ``price="120 MAD"``) ;
 - les éléments dont le prix est **inconnu** (aucune invention de tarif) ;
-- une estimation indicative optionnelle, clairement identifiée comme une
-  hypothèse par défaut, utile lorsque la source ne fournit aucun prix.
+- aucune estimation forfaitaire : lorsque la source ne fournit aucun prix,
+  le coût reste indisponible plutôt que d'utiliser une hypothèse générique.
 """
 
 from __future__ import annotations
@@ -15,10 +15,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-DEFAULT_DAILY_LODGING = 60.0
-DEFAULT_DAILY_FOOD = 30.0
-DEFAULT_DAILY_ACTIVITIES = 20.0
-DEFAULT_DAILY_TRANSPORT = 10.0
+from tools.exchange_rates import convert_to_mad
 
 SUPPORTED_CURRENCIES = ("MAD", "EUR", "USD", "GBP", "CHF", "CAD")
 DEFAULT_CURRENCY = "MAD"
@@ -53,7 +50,7 @@ _CURRENCY_ALIASES = {
     "dollars canadiens": "CAD",
 }
 
-_FREE_VALUES = {"gratuit", "gratuite", "free", "libre"}
+_FREE_VALUES = {"gratuit", "gratuite", "free"}
 
 BudgetStatus = Literal["within_budget", "over_budget", "unverified"]
 ResultStatus = Literal["ok", "error"]
@@ -73,7 +70,11 @@ class BudgetResult(BaseModel):
     known_items: list[dict[str, Any]] = Field(default_factory=list)
     missing_price_items: list[str] = Field(default_factory=list)
     known_total: float | None = None
+    confirmed_total: float | None = None
+    estimated_total: float | None = None
+    estimated_price_items: list[str] = Field(default_factory=list)
     remaining: float | None = None
+    remaining_status: Literal["confirmed", "estimated"] | None = None
     indicative_estimate: dict[str, Any] | None = None
     indicative_status: BudgetStatus | None = None
     notes: list[str] = Field(default_factory=list)
@@ -129,11 +130,13 @@ def _parse_price(
             return None, None, False
     else:
         item_normalized = None
-    currency = item_normalized or target
+    currency = item_normalized
     if price is None or isinstance(price, bool):
         return None, currency, False
     if isinstance(price, (int, float)):
         amount = float(price)
+        if currency is None:
+            return None, None, False
         return (
             (amount, currency, True)
             if currency == target
@@ -162,6 +165,8 @@ def _parse_price(
         if item_normalized and item_normalized != inline_currency:
             return None, inline_currency, False
         currency = inline_currency
+    elif currency is None:
+        return None, None, False
     convertible = currency == target
     return amount, currency, convertible
 
@@ -214,8 +219,8 @@ def calculate_trip_budget(
     - ``budget_status`` n'affirme ``within_budget``/``over_budget`` que lorsque
       tous les éléments fournis possèdent un prix exploitable ; sinon il vaut
       ``unverified``.
-    - ``indicative_estimate`` fournit une estimation clairement indicative
-      (hypothèses par défaut), sans la présenter comme un prix réel.
+    - ``indicative_estimate`` reste ``None`` sans estimation calculée depuis
+      des données sourcées ; aucun forfait générique n'est ajouté.
     """
     retrieved_at = datetime.now(UTC)
     cleaned_destination = (destination or "").strip()
@@ -261,6 +266,9 @@ def calculate_trip_budget(
     missing_items: list[str] = []
     notes: list[str] = []
     total = 0.0
+    confirmed_total = 0.0
+    estimated_total = 0.0
+    estimated_items: list[str] = []
     has_known = False
 
     for index, item in enumerate(items or [], start=1):
@@ -269,9 +277,18 @@ def calculate_trip_budget(
         label = _item_label(item, index)
         amount, item_currency, convertible = _parse_price(
             item.get("price"),
-            item_currency=item.get("price_currency"),
+            item_currency=item.get("price_currency") or item.get("currency"),
             target_currency=target_currency,
         )
+        original_amount = amount
+        original_currency = item_currency
+        exchange: dict[str, Any] | None = None
+        if amount is not None and not convertible and target_currency == "MAD" and item_currency:
+            exchange = convert_to_mad(amount, item_currency)
+            if exchange is not None:
+                amount = float(exchange["amount"])
+                item_currency = "MAD"
+                convertible = True
         if item.get("price") is None or amount is None:
             missing_items.append(label)
             continue
@@ -282,8 +299,6 @@ def calculate_trip_budget(
                 f"différente de {target_currency}."
             )
             continue
-        has_known = True
-        total += amount
         source_url = item.get("price_source_url") or item.get("source_url")
         source_name = (
             item.get("price_source_name")
@@ -298,6 +313,18 @@ def calculate_trip_budget(
                 reliability = "open_data"
             else:
                 reliability = "declared"
+        status = (
+            "confirmed"
+            if reliability in {"official", "official_website", "free_mode"}
+            else "estimated"
+        )
+        has_known = True
+        total += amount
+        if status == "confirmed":
+            confirmed_total += amount
+        else:
+            estimated_total += amount
+            estimated_items.append(label)
         known_items.append(
             {
                 "name": label,
@@ -308,10 +335,33 @@ def calculate_trip_budget(
                 "source_name": source_name,
                 "price_source": item.get("price_source") or reliability,
                 "reliability": reliability,
-                "verified": bool(source_url) or amount == 0.0,
+                "status": status,
+                "verified": bool(source_url),
                 "retrieved_at": (
                     item.get("price_retrieved_at")
                     or item.get("retrieved_at")
+                ),
+                "original_amount": (
+                    original_amount if exchange else item.get("price_original_amount")
+                ),
+                "original_currency": (
+                    original_currency if exchange else item.get("price_original_currency")
+                ),
+                "exchange_rate": (
+                    exchange.get("rate") if exchange else item.get("exchange_rate")
+                ),
+                "exchange_source_name": (
+                    exchange.get("source_name") if exchange else item.get("exchange_source_name")
+                ),
+                "exchange_source_url": (
+                    exchange.get("source_url") if exchange else item.get("exchange_source_url")
+                ),
+                "exchange_attribution_url": (
+                    exchange.get("attribution_url")
+                    if exchange else item.get("exchange_attribution_url")
+                ),
+                "exchange_retrieved_at": (
+                    exchange.get("retrieved_at") if exchange else item.get("exchange_retrieved_at")
                 ),
             }
         )
@@ -321,9 +371,15 @@ def calculate_trip_budget(
     if budget_value is None:
         budget_status: BudgetStatus = "unverified"
         notes.append("Aucun budget cible n'a été fourni : validation impossible.")
-    elif known_total is not None and not missing_items:
+    elif known_total is not None and not missing_items and not estimated_items:
         budget_status = (
             "within_budget" if known_total <= budget_value else "over_budget"
+        )
+    elif known_total is not None and not missing_items:
+        budget_status = "unverified"
+        notes.append(
+            "Le total inclut des estimations sourcées : le respect du budget "
+            "n'est pas confirmé."
         )
     else:
         budget_status = "unverified"
@@ -337,39 +393,35 @@ def calculate_trip_budget(
 
     remaining = (
         round(budget_value - known_total, 2)
-        if budget_value is not None and known_total is not None
+        if budget_value is not None and known_total is not None and not missing_items
         else None
     )
+    remaining_status = (
+        "estimated" if estimated_items else "confirmed"
+    ) if remaining is not None else None
 
-    lodging = round(DEFAULT_DAILY_LODGING * duration, 2)
-    food = round(DEFAULT_DAILY_FOOD * duration, 2)
-    activities = round(DEFAULT_DAILY_ACTIVITIES * duration, 2)
-    transport = round(DEFAULT_DAILY_TRANSPORT * duration, 2)
-    estimate_total = round(lodging + food + activities + transport, 2)
-    indicative_estimate = {
-        "currency": target_currency,
-        "days": duration,
-        "lodging": lodging,
-        "food": food,
-        "activities": activities,
-        "transport": transport,
-        "total": estimate_total,
-        "assumptions": {
-            "daily_lodging": DEFAULT_DAILY_LODGING,
-            "daily_food": DEFAULT_DAILY_FOOD,
-            "daily_activities": DEFAULT_DAILY_ACTIVITIES,
-            "daily_transport": DEFAULT_DAILY_TRANSPORT,
-        },
-        "is_estimate": True,
-        "note": (
-            "Ordres de grandeur indicatifs par défaut : aucun prix réel n'est "
-            "inventé ni garanti."
-        ),
-    }
+    # Aucun forfait quotidien générique : sans prix fourni par une source,
+    # annoncer un total estimé donnerait une fausse précision.
+    indicative_estimate = None
     indicative_status: BudgetStatus | None = None
-    if budget_value is not None:
-        indicative_status = (
-            "within_budget" if estimate_total <= budget_value else "over_budget"
+    if estimated_items and not missing_items:
+        indicative_estimate = {
+            "currency": target_currency,
+            "total": known_total,
+            "confirmed_total": round(confirmed_total, 2),
+            "estimated_total": round(estimated_total, 2),
+            "items": estimated_items,
+            "is_estimate": True,
+            "note": "Estimation issue de tarifs sourcés, à confirmer auprès du fournisseur.",
+        }
+        if budget_value is not None and known_total is not None:
+            indicative_status = (
+                "within_budget" if known_total <= budget_value else "over_budget"
+            )
+    if missing_items:
+        notes.append(
+            "Estimation totale indisponible : les sources ne fournissent pas "
+            "de tarifs suffisants pour ces dépenses."
         )
 
     return BudgetResult(
@@ -383,7 +435,11 @@ def calculate_trip_budget(
         known_items=known_items,
         missing_price_items=missing_items,
         known_total=known_total,
+        confirmed_total=round(confirmed_total, 2) if has_known else None,
+        estimated_total=round(estimated_total, 2) if has_known else None,
+        estimated_price_items=estimated_items,
         remaining=remaining,
+        remaining_status=remaining_status,
         indicative_estimate=indicative_estimate,
         indicative_status=indicative_status,
         notes=notes,

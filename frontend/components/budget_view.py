@@ -67,24 +67,34 @@ def render_budget_summary(
 
     currency = str(report.get("currency") or fallback_currency)
     known_total = _number(report.get("known_total"))
+    estimated_total = _number(report.get("estimated_total"))
+    estimated_items = report.get("estimated_price_items") or []
     estimate = report.get("indicative_estimate") or {}
-    estimate_total = _number(estimate.get("total")) if isinstance(estimate, dict) else None
+    estimate_total = (
+        _number(estimate.get("total"))
+        if isinstance(estimate, dict) and estimate.get("total") is not None
+        else estimated_total if estimated_items else None
+    )
     budget = _number(report.get("budget"))
     breakdown = report.get("breakdown") or {}
     unknown = report.get("unknown_expenses") or report.get("missing_price_items") or []
     daily = _number(report.get("daily_estimate"))
 
     reference_total = known_total if known_total is not None else estimate_total
-    remaining = budget - reference_total if budget is not None and reference_total is not None else None
+    remaining = (
+        budget - reference_total
+        if budget is not None and reference_total is not None and not unknown
+        else None
+    )
 
     col_total, col_estimate, col_budget, col_remaining = st.columns(4)
     col_total.metric(
-        "Coût des prix explicites",
+        "Total des coûts connus",
         _format_amount(known_total, currency) if known_total is not None else "—",
     )
     col_estimate.metric(
-        "Estimation indicative",
-        _format_amount(estimate_total, currency) if estimate_total is not None else "—",
+        "Dont estimations sourcées",
+        _format_amount(estimate_total, currency) if estimate_total is not None else "Aucune",
     )
     col_budget.metric(
         "Budget défini",
@@ -92,7 +102,12 @@ def render_budget_summary(
     )
     col_remaining.metric(
         "Budget restant",
-        _format_amount(remaining, currency) if remaining is not None else "—",
+        (
+            _format_amount(remaining, currency)
+            + (" (estimé)" if report.get("remaining_status") == "estimated" else "")
+            if remaining is not None
+            else "Indisponible"
+        ),
         delta=(
             f"{remaining:+,.0f} {currency}".replace(",", " ")
             if remaining is not None
@@ -124,8 +139,13 @@ def render_budget_summary(
             f"Le budget de {_format_amount(budget, currency)} couvre "
             "l'estimation indicative. Certains prix restent à confirmer."
         )
+    elif budget is not None and (unknown or known_total is None):
+        st.warning(
+            "Le budget ne peut pas être confirmé : certains tarifs sont "
+            "indisponibles. Le solde restant n'est donc pas calculé."
+        )
 
-    if budget is not None and reference_total is not None and budget > 0:
+    if budget is not None and reference_total is not None and not unknown and budget > 0:
         ratio = max(0.0, min(1.0, reference_total / budget))
         st.progress(
             ratio,
@@ -144,13 +164,26 @@ def render_budget_summary(
         }
         total_breakdown = sum(values.values())
         shares = _percentage_shares(values, total_breakdown)
+        missing_by_category = report.get("breakdown_missing") or {}
         if total_breakdown <= 0:
             st.caption(
-                "Aucun prix explicite par catégorie : la ventilation reste à zéro."
+            "Aucun coût n'a pu être additionné par catégorie ; les lignes "
+            "sans prix sont indiquées comme indisponibles."
             )
         for category, (label, color) in BREAKDOWN_LABELS.items():
             value = values[category]
             share_pct = shares[category]
+            display_value = (
+                "Indisponible"
+                if (
+                    value == 0
+                    and (
+                        int(missing_by_category.get(category) or 0) > 0
+                        or (unknown and not missing_by_category)
+                    )
+                )
+                else _format_amount(value, currency)
+            )
             st.markdown(
                 f"""
                 <div style="margin-bottom:0.55rem">
@@ -161,7 +194,7 @@ def render_budget_summary(
                                    border-radius:50%;background:{color}"></span>
                       {label}
                     </span>
-                    <span>{_format_amount(value, currency)} · {share_pct}%</span>
+                    <span>{display_value} · {share_pct}% des prix trouvés</span>
                   </div>
                   <div style="height:8px;background:#e2e8f0;border-radius:999px;
                               overflow:hidden;margin-top:3px">
@@ -176,8 +209,13 @@ def render_budget_summary(
     details: list[str] = []
     if daily is not None:
         details.append(
-            f"Coût moyen par jour (prix explicites) : "
+            f"Coût moyen par jour (coûts sourcés) : "
             f"{_format_amount(daily, currency)}"
+            + (
+                " (estimé)"
+                if report.get("daily_estimate_status") == "estimated"
+                else ""
+            )
         )
     if unknown:
         details.append(
@@ -200,11 +238,43 @@ def render_budget_summary(
                     continue
                 source = item.get("source_url")
                 line = f"- {name} : {_format_amount(price, currency)}"
+                reliability = item.get("reliability")
+                retrieved_at = item.get("retrieved_at")
+                status = item.get("status")
+                if status == "confirmed":
+                    line += " — prix confirmé"
+                elif status == "estimated":
+                    line += " — prix estimé, à confirmer"
+                elif reliability:
+                    line += f" — {reliability}"
+                if retrieved_at:
+                    line += f" · récupéré le {retrieved_at}"
                 if source:
                     line += f" ([source]({source}))"
                 st.markdown(line)
+                exchange_source = item.get("exchange_source_url")
+                exchange_attribution = item.get("exchange_attribution_url")
+                exchange_at = item.get("exchange_retrieved_at")
+                original_amount = item.get("original_amount")
+                original_currency = item.get("original_currency")
+                if original_amount is not None and original_currency:
+                    exchange_line = (
+                        f"Conversion : {original_amount:g} {original_currency} → "
+                        f"{_format_amount(price, currency)}"
+                    )
+                    if exchange_at:
+                        exchange_line += f" · taux récupéré le {exchange_at}"
+                    if exchange_source:
+                        exchange_line += f" ([source du taux]({exchange_source}))"
+                    if exchange_attribution:
+                        exchange_line += f" · [Rates By Exchange Rate API]({exchange_attribution})"
+                    st.caption(exchange_line)
         else:
             st.caption("Aucun prix explicite trouvé dans les sources.")
         if unknown:
             st.markdown("**Éléments sans prix explicite**")
             st.write(", ".join(str(name) for name in unknown[:30]))
+        estimated_names = report.get("estimated_price_items") or []
+        if estimated_names:
+            st.markdown("**Prix estimés à confirmer**")
+            st.write(", ".join(str(name) for name in estimated_names[:30]))

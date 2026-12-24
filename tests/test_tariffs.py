@@ -224,6 +224,71 @@ def test_official_json_feed_lookup_returns_traceable_quote(monkeypatch, tmp_path
     )
 
 
+def test_date_aware_feed_supports_estimates_and_authenticated_api(monkeypatch):
+    settings = _install_settings(
+        monkeypatch,
+        official_tariff_feeds=(
+            "https://prices.example/api?city={destination}&in={check_in}"
+            "&out={check_out}&currency={currency}"
+        ),
+        official_tariff_api_key="feed-token",
+        official_tariffs_enabled=True,
+    )
+    calls = []
+
+    def fake_get(url, **kwargs):
+        calls.append((url, kwargs))
+        payload = [{
+            "name": "Riad Test",
+            "category": "hotel",
+            "destination": "Marrakech",
+            "price": "800 MAD",
+            "currency": "MAD",
+            "source_name": "Plateforme de réservation partenaire",
+            "source_url": "https://booking.example/riad-test",
+            "reliability": "estimated",
+        }]
+        return FakeWebsiteResponse(json.dumps(payload), url), url
+
+    monkeypatch.setattr(tariffs, "_safe_http_get", fake_get)
+    quote = tariffs.lookup_official_tariff(
+        "Riad Test",
+        destination="Marrakech centre",
+        category="hotel",
+        currency="MAD",
+        check_in_date="2027-04-10",
+        check_out_date="2027-04-13",
+    )
+
+    assert quote is not None
+    assert quote.amount == 800
+    assert quote.reliability == "estimated"
+    assert quote.is_official is False
+    assert "city=Marrakech" in calls[0][0]
+    assert "in=2027-04-10" in calls[0][0]
+    assert "out=2027-04-13" in calls[0][0]
+    assert calls[0][1]["headers"]["Authorization"] == "Bearer feed-token"
+
+
+def test_missing_transport_mode_is_not_treated_as_free(monkeypatch):
+    _install_settings(monkeypatch, official_tariff_feeds="")
+
+    assert tariffs.resolve_transport_cost(
+        {"distance_km": 2.0},
+        destination="Marrakech",
+        currency="MAD",
+    ) is None
+
+    walking = tariffs.resolve_transport_cost(
+        {"mode": "foot", "distance_km": 2.0},
+        destination="Marrakech",
+        currency="MAD",
+    )
+    assert walking is not None
+    assert walking["amount"] == 0
+    assert walking["price_reliability"] == "free_mode"
+
+
 def test_official_csv_feed_is_supported(monkeypatch, tmp_path):
     feed = tmp_path / "tarifs.csv"
     feed.write_text(

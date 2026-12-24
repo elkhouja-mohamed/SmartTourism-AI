@@ -13,10 +13,11 @@ from ai_agent.nodes.helpers import (
 from ai_agent.state import AgentState
 
 _SYSTEM_PROMPT = """Tu es un agent d'estimation budgétaire pour voyages.
-Donne une estimation structurée (hébergement, repas, activités, transport
-local) en précisant qu'il s'agit d'ordres de grandeur indicatifs, sans prix
-temps réel. Tiens compte de la destination, de la durée, du budget fourni et
-des contraintes. Réponds dans la langue de la demande."""
+N'invente aucun tarif ni ordre de grandeur générique. Distingue les montants
+fournis par une source, les estimations explicitement calculées à partir de
+données sourcées, et les tarifs indisponibles. Si aucun tarif exploitable
+n'est fourni, indique que le total ne peut pas être validé. Réponds dans la
+langue de la demande."""
 
 
 def _fallback_budget(
@@ -25,27 +26,13 @@ def _fallback_budget(
     budget: float | None,
     currency: str,
 ) -> str:
-    daily_lodging = 60.0
-    daily_food = 30.0
-    daily_activities = 20.0
-    daily_total = daily_lodging + daily_food + daily_activities
-    total = daily_total * days
     lines = [
-        f"Estimation indicative pour {days} jour(s) à {destination} ({currency}) :",
-        f"• Hébergement : {daily_lodging * days:.0f}",
-        f"• Repas : {daily_food * days:.0f}",
-        f"• Activités : {daily_activities * days:.0f}",
-        f"• Total estimé : {total:.0f}",
-        "Ces montants sont des ordres de grandeur, hors transport international.",
+        f"Budget pour {days} jour(s) à {destination} ({currency}) :",
+        "Tarifs détaillés indisponibles : aucune source exploitable n'a fourni "
+        "de prix. Le total ne peut pas être validé sans inventer de montants.",
     ]
     if budget is not None:
-        if budget >= total:
-            lines.append(f"Votre budget de {budget:.0f} {currency} couvre cette estimation.")
-        else:
-            lines.append(
-                f"Votre budget de {budget:.0f} {currency} est inférieur à l'estimation : "
-                "privilégiez un hébergement économique ou réduisez la durée."
-            )
+        lines.append(f"Budget fourni : {budget:.0f} {currency} (respect non vérifiable).")
     return "\n".join(lines)
 
 

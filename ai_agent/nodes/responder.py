@@ -34,7 +34,9 @@ _BASE_INSTRUCTIONS = """Tu es un agent touristique autonome.
 _TRIP_PROMPT = _BASE_INSTRUCTIONS + """
 Construis ou mets à jour un programme jour par jour cohérent en utilisant les
 lieux, restaurants, hébergements et activités fournis. Tiens compte du budget
-et précise clairement ce qui ne peut pas être vérifié faute de prix explicites."""
+et affiche chaque coût en distinguant prix confirmé, estimation sourcée et
+prix indisponible. N'assimile jamais un prix manquant à zéro. Cite sa source
+et sa date de récupération lorsqu'elles sont disponibles."""
 
 _MODIFICATION_PROMPT = _BASE_INSTRUCTIONS + """
 L'utilisateur demande une modification ciblée de son programme existant.
@@ -59,10 +61,31 @@ _SEARCH_PROMPTS = {
         "la sélection aux préférences et contraintes."
     ),
     Intent.BUDGET: (
-        "Tu es un agent d'estimation budgétaire. Distingue les prix explicites "
-        "des hypothèses indicatives et vérifie la cohérence avec le budget."
+        "Tu es un agent budget. Distingue prix confirmé, estimation sourcée et "
+        "prix indisponible ; ne transforme jamais un prix manquant en zéro. "
+        "Vérifie les calculs fournis et leurs sources."
     ),
 }
+
+
+def _program_price_text(item: dict[str, Any]) -> str:
+    price = item.get("price")
+    if price in (None, ""):
+        return "tarif indisponible"
+    reliability = str(item.get("price_reliability") or "").lower()
+    status = (
+        "confirmé"
+        if reliability in {"official", "official_website", "free_mode"}
+        else "estimé, à confirmer"
+    )
+    source = item.get("price_source_name") or item.get("source_name")
+    retrieved_at = item.get("price_retrieved_at")
+    details = [f"{price} ({status}"]
+    if source:
+        details.append(f"source : {source}")
+    if retrieved_at:
+        details.append(f"récupéré le : {retrieved_at}")
+    return ", ".join(details) + ")"
 
 
 def format_program(program: dict[str, Any] | None) -> str:
@@ -77,7 +100,7 @@ def format_program(program: dict[str, Any] | None) -> str:
             continue
         parts: list[str] = []
         places = [
-            place.get("name")
+            f"{place.get('name')} — {_program_price_text(place)}"
             for place in day.get("places") or []
             if isinstance(place, dict) and place.get("name")
         ]
@@ -92,7 +115,9 @@ def format_program(program: dict[str, Any] | None) -> str:
         ):
             item = day.get(key)
             if isinstance(item, dict) and item.get("name"):
-                parts.append(f"{label}: {item['name']}")
+                parts.append(
+                    f"{label}: {item['name']} — {_program_price_text(item)}"
+                )
         distance = day.get("travel_distance_km")
         duration = day.get("travel_duration_minutes")
         if distance or duration:
@@ -104,6 +129,18 @@ def format_program(program: dict[str, Any] | None) -> str:
             mode = (day.get("travel_legs") or [{}])[0].get("mode") if day.get("travel_legs") else None
             suffix = f" ({mode})" if mode else ""
             parts.append("déplacements: " + " / ".join(details) + suffix)
+        transport = [
+            value for value in day.get("transport_items") or []
+            if isinstance(value, dict)
+        ]
+        if transport:
+            parts.append(
+                "coût transport: "
+                + "; ".join(
+                    f"{value.get('name') or 'trajet'} — {_program_price_text(value)}"
+                    for value in transport
+                )
+            )
         lines.append(f"Jour {day.get('day')} : " + " | ".join(parts))
     return "\n".join(lines)
 
@@ -117,10 +154,25 @@ def _format_budget_lines(report: dict[str, Any] | None) -> list[str]:
     currency = resolve_currency(report.get("currency"))
     lines: list[str] = []
     known_total = report.get("known_total")
+    estimated_total = report.get("estimated_total")
+    confirmed_total = report.get("confirmed_total")
+    daily_estimate = report.get("daily_estimate")
     missing = report.get("missing_price_items") or []
     if known_total is not None:
         lines.append(
-            f"Total des prix explicites : {known_total:.0f} {currency}"
+            f"Total des coûts connus : {known_total:.2f} {currency}"
+        )
+    if confirmed_total is not None:
+        lines.append(f"Part confirmée : {confirmed_total:.2f} {currency}")
+    if estimated_total is not None and report.get("estimated_price_items"):
+        lines.append(f"Part estimée depuis des sources : {estimated_total:.2f} {currency}")
+    if daily_estimate is not None:
+        estimate_label = "estimé" if report.get("daily_estimate_status") == "estimated" else "confirmé"
+        lines.append(f"Moyenne par jour ({estimate_label}) : {daily_estimate:.2f} {currency}")
+    if report.get("remaining") is not None:
+        suffix = " (estimé)" if report.get("remaining_status") == "estimated" else ""
+        lines.append(
+            f"Budget restant : {float(report['remaining']):.2f} {currency}{suffix}"
         )
     if missing:
         lines.append(
@@ -134,8 +186,13 @@ def _format_budget_lines(report: dict[str, Any] | None) -> list[str]:
             f"{float(estimate['total']):.0f} {estimate_currency}"
         )
         lines.append(
-            "Estimation indicative fondée sur des hypothèses par défaut : "
-            "aucun prix réel n'est garanti."
+            "Estimation calculée à partir des tarifs disponibles ; les autres "
+            "dépenses restent à confirmer."
+        )
+    elif missing or known_total is None:
+        lines.append(
+            "Estimation totale indisponible : les sources ne donnent pas "
+            "assez de tarifs pour calculer un montant fiable."
         )
     status = report.get("budget_status")
     budget = report.get("budget")
@@ -150,24 +207,22 @@ def _format_budget_lines(report: dict[str, Any] | None) -> list[str]:
                 f"Budget de {float(budget):.0f} {currency} dépassé selon les "
                 "prix explicites fournis."
             )
+        elif report.get("indicative_status") == "within_budget":
+            lines.append(
+                f"L'estimation sourcée de {known_total:.2f} {currency} respecte "
+                f"le budget de {float(budget):.2f} {currency}, sous réserve "
+                "de confirmation fournisseur."
+            )
+        elif report.get("indicative_status") == "over_budget":
+            lines.append(
+                f"L'estimation sourcée de {known_total:.2f} {currency} dépasse "
+                f"le budget de {float(budget):.2f} {currency}."
+            )
         else:
-            indicative_status = report.get("indicative_status")
-            if indicative_status == "within_budget":
-                lines.append(
-                    f"Le budget de {float(budget):.0f} {currency} couvre "
-                    "l'estimation indicative."
-                )
-            elif indicative_status == "over_budget":
-                lines.append(
-                    f"Le budget de {float(budget):.0f} {currency} est inférieur "
-                    "à l'estimation indicative : privilégiez les options "
-                    "économiques ou réduisez la durée."
-                )
-            else:
-                lines.append(
-                    f"Budget non validé précisément pour {float(budget):.0f} "
-                    f"{currency} : certains prix sont absents de la source."
-                )
+            lines.append(
+                f"Budget non validé précisément pour {float(budget):.0f} "
+                f"{currency} : certains prix sont absents de la source."
+            )
     return lines
 
 
@@ -257,22 +312,9 @@ def _fallback_budget(state: AgentState) -> str:
     if budget_lines:
         lines.extend(f"• {line}" for line in budget_lines)
     else:
-        daily_lodging = 60.0
-        daily_food = 30.0
-        daily_activities = 20.0
-        daily_transport = 10.0
-        total = (
-            daily_lodging + daily_food + daily_activities + daily_transport
-        ) * days
-        lines.extend(
-            [
-                f"• Hébergement : {daily_lodging * days:.0f}",
-                f"• Repas : {daily_food * days:.0f}",
-                f"• Activités : {daily_activities * days:.0f}",
-                f"• Transport local : {daily_transport * days:.0f}",
-                f"• Total estimé : {total:.0f}",
-                "Ces montants sont des ordres de grandeur, hors transport international.",
-            ]
+        lines.append(
+            "Aucun tarif exploitable n'est disponible pour établir un total "
+            "sans inventer de prix."
         )
     return "\n".join(lines)
 

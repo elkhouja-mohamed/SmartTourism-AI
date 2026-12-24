@@ -230,10 +230,13 @@ def plan_trip(
     *,
     destination: str,
     days: int,
+    adults: int = 1,
     budget: float | None = None,
     currency: str = "MAD",
     interests: list[str] | None = None,
     constraints: list[str] | None = None,
+    check_in_date: str | None = None,
+    check_out_date: str | None = None,
     conversation_id: int | None = None,
     title: str | None = None,
 ) -> dict[str, Any]:
@@ -241,12 +244,16 @@ def plan_trip(
     payload: dict[str, Any] = {
         "destination": destination,
         "days": int(days),
+        "adults": int(adults),
         "currency": currency,
         "interests": list(interests or []),
         "constraints": list(constraints or []),
     }
     if budget is not None:
         payload["budget"] = float(budget)
+    if check_in_date and check_out_date:
+        payload["check_in_date"] = check_in_date
+        payload["check_out_date"] = check_out_date
     if conversation_id is not None:
         payload["conversation_id"] = int(conversation_id)
     if title:
@@ -264,18 +271,25 @@ def estimate_budget(
     *,
     destination: str,
     days: int,
+    adults: int = 1,
     budget: float | None = None,
     currency: str = "MAD",
+    check_in_date: str | None = None,
+    check_out_date: str | None = None,
     conversation_id: int | None = None,
 ) -> dict[str, Any]:
     """Demande une estimation budgétaire à l'agent."""
     payload: dict[str, Any] = {
         "destination": destination,
         "days": int(days),
+        "adults": int(adults),
         "currency": currency,
     }
     if budget is not None:
         payload["budget"] = float(budget)
+    if check_in_date and check_out_date:
+        payload["check_in_date"] = check_in_date
+        payload["check_out_date"] = check_out_date
     if conversation_id is not None:
         payload["conversation_id"] = int(conversation_id)
     return _request(

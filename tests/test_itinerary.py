@@ -41,6 +41,43 @@ def test_place_card_keeps_safe_website_and_source_links():
     assert 'href="https://www.openstreetmap.org/node/1"' in html
     assert "OpenStreetMap" in html
     assert "Site web" in html
+    assert "Tarif indisponible" in html
+
+
+def test_place_card_distinguishes_official_and_declared_prices():
+    confirmed = _place_card_html(
+        {
+            "name": "Musée",
+            "price": "70 MAD",
+            "price_currency": "MAD",
+            "price_reliability": "official_website",
+        }
+    )
+    declared = _place_card_html(
+        {
+            "name": "Restaurant",
+            "price": "90 MAD",
+            "price_currency": "MAD",
+            "price_reliability": "declared",
+        }
+    )
+
+    assert "Tarif confirmé par une source officielle" in confirmed
+    assert "Prix estimé depuis une source, à confirmer" in declared
+
+
+def test_place_card_renders_tariff_retrieval_time_icon():
+    html = _place_card_html(
+        {
+            "name": "Musée",
+            "price": "70 MAD",
+            "price_currency": "MAD",
+            "price_retrieved_at": "2026-12-24T10:00:00+00:00",
+        }
+    )
+
+    assert "Tarif récupéré le : 2026-12-24T10:00:00+00:00" in html
+    assert 'class="lucide lucide-clock"' in html
 
 
 def test_day_card_builds_visits_slots_and_notes():
@@ -158,6 +195,34 @@ def test_day_card_renders_travel_legs_and_provenance_links():
     assert 'href="https://routing.openstreetmap.de/route"' in html
     assert 'href="https://tourisme.gov.ma/jardin"' in html
     assert "Office du Tourisme" in html
+
+
+def test_day_card_renders_transport_cost_and_unavailable_status():
+    html = _day_card_html(
+        {
+            "day": 1,
+            "transport_items": [
+                {
+                    "name": "Bus vers le musée",
+                    "category": "transport",
+                    "price": "12 MAD",
+                    "price_currency": "MAD",
+                    "price_reliability": "official",
+                },
+                {
+                    "name": "Taxi retour",
+                    "category": "transport",
+                    "price": None,
+                    "price_reliability": "unverified",
+                },
+            ],
+        },
+        1,
+    )
+
+    assert "Bus vers le musée : 12 MAD" in html
+    assert "Tarif confirmé par une source officielle" in html
+    assert "Taxi retour : — (Tarif indisponible)" in html
 
 
 def test_program_sources_include_price_transport_and_routing_sources():

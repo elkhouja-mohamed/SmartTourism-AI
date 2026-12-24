@@ -1,6 +1,6 @@
 """Schémas Pydantic de la planification touristique et du budget."""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -16,6 +16,9 @@ class TripPlanRequest(BaseModel):
 
     destination: str = Field(min_length=2, max_length=255)
     days: int = Field(default=3, ge=1, le=30)
+    adults: int = Field(default=1, ge=1, le=9)
+    check_in_date: date | None = None
+    check_out_date: date | None = None
     budget: float | None = Field(default=None, ge=0, le=10_000_000)
     currency: str = Field(default=DEFAULT_CURRENCY, min_length=3, max_length=3)
     interests: list[str] = Field(default_factory=list, max_length=10)
@@ -30,6 +33,16 @@ class TripPlanRequest(BaseModel):
         if len(cleaned) < 2:
             raise ValueError("La destination doit contenir au moins 2 caractères.")
         return cleaned
+
+    @model_validator(mode="after")
+    def validate_stay_dates(self) -> "TripPlanRequest":
+        if (self.check_in_date is None) != (self.check_out_date is None):
+            raise ValueError("Les dates d'arrivée et de départ doivent être renseignées ensemble.")
+        if self.check_in_date and self.check_out_date and self.check_out_date <= self.check_in_date:
+            raise ValueError("La date de départ doit être postérieure à la date d'arrivée.")
+        if self.check_in_date and (self.check_out_date - self.check_in_date).days != self.days:
+            raise ValueError("La durée doit correspondre à l'intervalle entre les dates.")
+        return self
 
     @field_validator("currency")
     @classmethod
@@ -64,6 +77,9 @@ class BudgetEstimateRequest(BaseModel):
 
     destination: str = Field(min_length=2, max_length=255)
     days: int = Field(default=3, ge=1, le=30)
+    adults: int = Field(default=1, ge=1, le=9)
+    check_in_date: date | None = None
+    check_out_date: date | None = None
     budget: float | None = Field(default=None, ge=0, le=10_000_000)
     currency: str = Field(default=DEFAULT_CURRENCY, min_length=3, max_length=3)
     conversation_id: int | None = Field(default=None, ge=1)
@@ -75,6 +91,16 @@ class BudgetEstimateRequest(BaseModel):
         if len(cleaned) < 2:
             raise ValueError("La destination doit contenir au moins 2 caractères.")
         return cleaned
+
+    @model_validator(mode="after")
+    def validate_stay_dates(self) -> "BudgetEstimateRequest":
+        if (self.check_in_date is None) != (self.check_out_date is None):
+            raise ValueError("Les dates d'arrivée et de départ doivent être renseignées ensemble.")
+        if self.check_in_date and self.check_out_date and self.check_out_date <= self.check_in_date:
+            raise ValueError("La date de départ doit être postérieure à la date d'arrivée.")
+        if self.check_in_date and (self.check_out_date - self.check_in_date).days != self.days:
+            raise ValueError("La durée doit correspondre à l'intervalle entre les dates.")
+        return self
 
     @field_validator("currency")
     @classmethod

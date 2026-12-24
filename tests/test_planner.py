@@ -63,10 +63,13 @@ def test_budget_breakdown_and_missing_expenses_are_explicit():
     )
 
     assert report["known_total"] == 300.0
-    assert report["remaining"] == 200.0
+    assert report["remaining"] is None
     assert report["breakdown"]["lodging"] == 300.0
     assert report["missing_price_items"] == ["Musée (museum)"]
     assert report["unknown_expenses"] == ["Musée"]
+    assert report["remaining"] is None
+    assert report["daily_estimate"] is None
+    assert report["breakdown_missing"]["activities"] == 1
 
 
 def test_budget_breakdown_categorizes_all_tool_categories():
@@ -189,6 +192,50 @@ def test_budget_breakdown_handles_calculator_errors():
     }
     assert report["unknown_expenses"] == []
     assert report["daily_estimate"] is None
+
+
+@pytest.mark.parametrize(
+    ("destination", "days", "budget", "currency", "items", "expected_total", "expected_remaining"),
+    [
+        (
+            "Marrakech", 3, 300, "MAD",
+            [
+                {"name": "Riad", "category": "hotel", "price": "200 MAD", "price_reliability": "official", "price_source_url": "https://hotel.example/rate"},
+                {"name": "Repas", "category": "restaurant", "price": "50 MAD", "price_reliability": "official", "price_source_url": "https://restaurant.example/menu"},
+            ],
+            250.0, 50.0,
+        ),
+        (
+            "Paris", 2, 200, "EUR",
+            [
+                {"name": "Musée", "category": "museum", "price": "40 EUR", "price_reliability": "official_website", "price_source_url": "https://museum.example/tickets"},
+                {"name": "Hôtel", "category": "hotel", "price": "120 EUR", "price_reliability": "estimated", "price_source_url": "https://booking.example/stay"},
+            ],
+            160.0, 40.0,
+        ),
+    ],
+)
+def test_budget_totals_across_destinations_and_currencies(
+    destination, days, budget, currency, items, expected_total, expected_remaining
+):
+    report = calculate_planning_budget(
+        destination,
+        days=days,
+        budget=budget,
+        currency=currency,
+        items=items,
+    )
+
+    assert report["known_total"] == expected_total
+    assert report["remaining"] == expected_remaining
+    assert report["daily_estimate"] == round(expected_total / days, 2)
+    expected_lodging = 200.0 if currency == "MAD" else 120.0
+    assert report["breakdown"]["lodging"] == expected_lodging
+    assert report["currency"] == currency
+    if any(item.get("price_reliability") == "estimated" for item in items):
+        assert report["budget_status"] == "unverified"
+        assert report["indicative_status"] == "within_budget"
+        assert report["remaining_status"] == "estimated"
 
 
 def test_validator_rejects_unknown_expenses_and_programmatic_overrun():

@@ -4,7 +4,7 @@ import re
 from collections.abc import Callable
 from html import escape
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import streamlit as st
 
@@ -114,6 +114,160 @@ def _collect_sources(
     return sources
 
 
+def _place_price_label(place: dict[str, Any]) -> tuple[str, str]:
+    """Retourne un prix et un statut d'affichage sans estimer de valeur."""
+    price = place.get("price")
+    if price in (None, ""):
+        return "Tarif indisponible", "unavailable"
+    value = str(price).strip()
+    currency = str(place.get("price_currency") or "").strip()
+    if currency and currency.lower() not in value.lower():
+        value = f"{value} {currency}"
+    reliability = str(place.get("price_reliability") or "").lower()
+    if reliability in {"official", "official_website"}:
+        return value, "confirmed"
+    if reliability == "free_mode":
+        return value, "confirmed"
+    return value, "estimated"
+
+
+def _place_card_html(place: dict[str, Any]) -> str:
+    """Construit une carte de lieu, en conservant seulement les données reçues."""
+    name = escape(str(place.get("name") or "Lieu sans nom"))
+    category = str(place.get("category") or "").replace("_", " ").strip()
+    category_html = (
+        f'<span class="chat-place-category">{escape(category)}</span>'
+        if category else ""
+    )
+    address = place.get("address") or place.get("city")
+    address_html = (
+        '<div class="chat-place-address">'
+        f'{lucide_icon("map-pin", size=14)}<span>{escape(str(address))}</span></div>'
+        if address else ""
+    )
+    image_url = next(
+        (_safe_url(place.get(key)) for key in ("image_url", "image", "photo_url", "thumbnail")
+         if _safe_url(place.get(key))),
+        None,
+    )
+    image_html = (
+        f'<img class="chat-place-image" src="{escape(image_url, quote=True)}" '
+        f'alt="Photo de {name}" loading="lazy">'
+        if image_url else '<div class="chat-place-image chat-place-image-empty" aria-hidden="true">'
+        f'{lucide_icon("map-pin", size=24)}</div>'
+    )
+    price, status = _place_price_label(place)
+    price_caption = "Prix par nuit" if any(
+        token in str(place.get("category") or "").lower()
+        for token in ("hotel", "hébergement", "hebergement", "hostel", "guest")
+    ) else "Prix indiqué"
+    price_html = (
+        '<div class="chat-place-price">'
+        f'<span class="chat-place-price-caption">{price_caption}</span>'
+        f'<strong>{escape(price)}</strong>'
+        f'<span class="chat-place-status chat-place-status-{status}">'
+        f'{"Confirmé" if status == "confirmed" else "Estimé" if status == "estimated" else "Indisponible"}'
+        '</span></div>'
+    )
+    availability = place.get("availability")
+    availability_html = (
+        '<div class="chat-place-detail"><span>Disponibilité</span>'
+        f'<strong>{escape(str(availability))}</strong></div>'
+        if availability else ""
+    )
+    coordinates = ""
+    latitude, longitude = place.get("latitude"), place.get("longitude")
+    if (
+        isinstance(latitude, (int, float)) and not isinstance(latitude, bool)
+        and isinstance(longitude, (int, float)) and not isinstance(longitude, bool)
+    ):
+        coordinates = (
+            f"{float(latitude):.5f}, {float(longitude):.5f}"
+        )
+    coordinates_html = (
+        '<div class="chat-place-detail"><span>Coordonnées GPS</span>'
+        f'<strong>{escape(coordinates)}</strong></div>'
+        if coordinates else ""
+    )
+    extra_rows: list[str] = []
+    for label, key in (("Cuisine", "cuisine"), ("Horaires", "opening_hours")):
+        if place.get(key):
+            extra_rows.append(
+                '<div class="chat-place-detail"><span>'
+                f'{label}</span><strong>{escape(str(place[key]))}</strong></div>'
+            )
+    map_url = None
+    if coordinates:
+        map_url = (
+            f"https://www.openstreetmap.org/?mlat={float(latitude):.5f}"
+            f"&mlon={float(longitude):.5f}#map=16/{float(latitude):.5f}/"
+            f"{float(longitude):.5f}"
+        )
+    elif address:
+        map_url = f"https://www.google.com/maps/search/?api=1&query={quote(str(address), safe='')}"
+    actions: list[str] = []
+    if map_url:
+        actions.append(
+            f'<a class="chat-place-action chat-place-action-primary" '
+            f'href="{escape(map_url, quote=True)}" target="_blank" '
+            'rel="noopener noreferrer">'
+            f'{lucide_icon("map", size=14)}<span>Voir sur la carte</span></a>'
+        )
+    for key, label in (("website", "Site web"),
+                       ("source_url", place.get("source_name") or "Source"),
+                       ("price_source_url", place.get("price_source_name") or "Source du prix")):
+        url = _safe_url(place.get(key))
+        if url and all(url not in action for action in actions):
+            actions.append(
+                f'<a class="chat-place-action" href="{escape(url, quote=True)}" '
+                f'target="_blank" rel="noopener noreferrer">'
+                f'{lucide_icon("external-link", size=13)}<span>{escape(str(label))}</span></a>'
+            )
+    details_html = availability_html + coordinates_html + "".join(extra_rows)
+    actions_html = f'<div class="chat-place-actions">{"".join(actions)}</div>' if actions else ""
+    return (
+        '<article class="chat-place-card">'
+        f'<div class="chat-place-media">{image_html}</div>'
+        '<div class="chat-place-content">'
+        f'<div class="chat-place-heading"><h4>{name}</h4>{category_html}</div>'
+        f'{address_html}{price_html}'
+        f'<div class="chat-place-details">{details_html}</div>'
+        f'{actions_html}</div></article>'
+    )
+
+
+def _render_place_cards(places: list[Any]) -> None:
+    """Affiche les lieux structurés en grille responsive."""
+    cards = [
+        _place_card_html(place)
+        for place in places
+        if isinstance(place, dict)
+    ]
+    if cards:
+        st.markdown(
+            '<div class="chat-place-grid">' + "".join(cards) + "</div>",
+            unsafe_allow_html=True,
+        )
+
+
+def _without_card_repetitions(content: str, places: list[Any]) -> str:
+    """Retire du texte les lignes de liste déjà reprises dans les cartes."""
+    names = {
+        str(place.get("name") or "").strip().casefold()
+        for place in places if isinstance(place, dict) and place.get("name")
+    }
+    if not names:
+        return content
+    kept: list[str] = []
+    for line in content.splitlines():
+        stripped = line.strip()
+        candidate = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", stripped).casefold()
+        if candidate and any(name in candidate for name in names):
+            continue
+        kept.append(line)
+    return "\n".join(kept).strip()
+
+
 def _has_details(details: dict[str, Any]) -> bool:
     """Indique si le message contient des entités ou des étapes à afficher."""
     if not isinstance(details, dict) or not details:
@@ -125,11 +279,12 @@ def _has_details(details: dict[str, Any]) -> bool:
 
 
 def _render_assistant_header() -> None:
-    """Affiche un en-tête discret pour une réponse de l'agent."""
+    """Affiche un en-tête clair pour une réponse de l'agent."""
     st.markdown(
         '<div class="agent-response-header">'
         '<span class="agent-chip agent-chip-brand">'
-        f'{lucide_icon("bot", size=12)}Assistant IA</span>'
+        f'{lucide_icon("sparkles", size=13)}Assistant IA</span>'
+        '<span class="agent-response-label">Réponse</span>'
         "</div>",
         unsafe_allow_html=True,
     )
@@ -351,6 +506,9 @@ def _render_message(message: dict[str, Any], *, index: int = 0) -> None:
         raw_details = message.get("details")
         details = raw_details if isinstance(raw_details, dict) else {}
         body, inline_sources = _split_inline_sources(content)
+        places = details.get("places") or []
+        if isinstance(places, list) and places:
+            body = _without_card_repetitions(body, places)
         sources = _collect_sources(details, inline_sources)
         message_id = message.get("id")
         message_key = str(message_id if message_id is not None else f"idx{index}")
@@ -361,6 +519,8 @@ def _render_message(message: dict[str, Any], *, index: int = 0) -> None:
                 f'<div class="resp-content">{render_response_html(body)}</div>',
                 unsafe_allow_html=True,
             )
+        if isinstance(places, list) and places:
+            _render_place_cards(places)
         elif not content.strip():
             st.warning("La réponse de l'agent est vide.")
 

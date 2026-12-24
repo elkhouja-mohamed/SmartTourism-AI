@@ -253,13 +253,14 @@ def test_graph_accommodations_without_destination_asks_for_clarification():
     assert state["places"] == []
 
 
-def test_graph_budget_estimates(fake_tool_data):
+def test_graph_budget_reports_unavailable_prices_without_inventing_estimates(fake_tool_data):
     state = run_agent(
         "Combien coûte un voyage de 2 jours à Marrakech avec 300 € ?",
         use_llm=False,
     )
     assert state["intent"] == Intent.BUDGET
-    assert "Total estimé" in state["response"]
+    assert "Estimation totale indisponible" in state["response"]
+    assert "300 EUR" in state["response"]
 
 
 def test_graph_missing_destination_asks_for_clarification(fake_tool_data):
@@ -396,7 +397,7 @@ def test_graph_trip_planning_executes_all_tools_and_validates_budget(fake_tool_d
     assert state["program"]["days"] == 3
     assert [item["day"] for item in state["program"]["items"]] == [1, 2, 3]
     assert state["budget_report"]["budget_status"] == "unverified"
-    assert state["budget_report"]["indicative_status"] == "within_budget"
+    assert state["budget_report"]["indicative_status"] is None
     assert "Jour 1" in state["response"]
     assert "MAD" in state["response"]
 
@@ -547,7 +548,8 @@ def test_graph_planning_auto_optimizes_over_budget_with_travel_breakdown(
     report = state["budget_report"]
     assert report["known_total"] == 70.0
     assert report["budget"] == 200.0
-    assert report["budget_status"] == "within_budget"
+    assert report["budget_status"] == "unverified"
+    assert report["indicative_status"] == "within_budget"
     assert report["breakdown"] == {
         "lodging": 50.0,
         "food": 20.0,
@@ -558,7 +560,7 @@ def test_graph_planning_auto_optimizes_over_budget_with_travel_breakdown(
     assert sum(report["breakdown"].values()) == report["known_total"]
     assert report["missing_price_items"] == []
     validation = state["budget_validation"]
-    assert validation["valid"] is True
+    assert validation["valid"] is False
     traceability = validation["price_traceability"]
     assert traceability["reliability_level"] == "medium"
     assert traceability["official_items"] == 0

@@ -69,7 +69,7 @@ def _build_result(
             )
         if not place.source_name:
             updates["source_name"] = place.source or "OpenStreetMap"
-        if place.price:
+        if place.price is not None and str(place.price).strip() != "":
             source_url = updates.get("source_url", place.source_url)
             source_name = updates.get("source_name", place.source_name)
             if not place.price_source_url and source_url:

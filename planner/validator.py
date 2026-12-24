@@ -63,6 +63,7 @@ def validate_budget_report(report: dict[str, Any]) -> dict[str, Any]:
 
     budget = report.get("budget")
     known_total = report.get("known_total")
+    estimated_items = report.get("estimated_price_items") or []
     if report.get("status") == "error":
         valid = False
     elif budget is None:
@@ -78,6 +79,12 @@ def validate_budget_report(report: dict[str, Any]) -> dict[str, Any]:
     elif report.get("missing_price_items"):
         valid = False
         warnings.append("Budget non vérifiable: dépenses inconnues présentes.")
+    elif estimated_items:
+        valid = False
+        warnings.append(
+            "Budget calculé avec des tarifs estimés sourcés, à confirmer auprès "
+            "des fournisseurs."
+        )
     else:
         valid = True
 

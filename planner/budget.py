@@ -153,10 +153,12 @@ def calculate_planning_budget(
 
     breakdown: dict[str, float] = {key: 0.0 for key in _BREAKDOWN_KEYS}
     unknown: list[str] = []
+    missing_by_category: dict[str, int] = {key: 0 for key in _BREAKDOWN_KEYS}
 
     if report.get("status") == "error":
         report["breakdown"] = breakdown
         report["unknown_expenses"] = unknown
+        report["breakdown_missing"] = missing_by_category
         report["daily_estimate"] = None
         return report
 
@@ -176,12 +178,19 @@ def calculate_planning_budget(
             breakdown[_category(item)] += float(row.get("price") or 0.0)
         else:
             unknown.append(str(item.get("name") or "Élément sans nom"))
+            missing_by_category[_category(item)] += 1
 
     report["breakdown"] = {key: round(value, 2) for key, value in breakdown.items()}
     report["unknown_expenses"] = unknown
+    report["breakdown_missing"] = missing_by_category
     report["daily_estimate"] = (
         round(float(report["known_total"] or 0.0) / max(1, int(days)), 2)
-        if report.get("known_total") is not None
+        if report.get("known_total") is not None and not unknown
         else None
     )
+    report["daily_estimate_status"] = (
+        "estimated"
+        if report.get("estimated_price_items")
+        else "confirmed"
+    ) if report.get("daily_estimate") is not None else None
     return report

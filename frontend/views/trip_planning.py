@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import date
 from html import escape
 from typing import Any
 
@@ -279,6 +280,9 @@ def _render_planning_form() -> tuple[
     float,
     list[str],
     list[str],
+    int,
+    date | None,
+    date | None,
 ]:
     """Affiche le formulaire structuré et retourne les valeurs saisies."""
     saved_currency = st.session_state.get("planning_currency", "MAD")
@@ -287,11 +291,11 @@ def _render_planning_form() -> tuple[
             '<div class="planning-form-step">'
             '<span class="planning-step-number">1</span>'
             '<div><div class="planning-form-step-title">Votre voyage</div>'
-            '<div class="planning-form-step-hint">Destination, durée et budget</div>'
+            '<div class="planning-form-step-hint">Définissez le cadre de votre séjour</div>'
             "</div></div>",
             unsafe_allow_html=True,
         )
-        row_1 = st.columns([1.6, 0.7, 0.8], gap="medium")
+        row_1 = st.columns([1.35, 0.65, 0.65, 0.8], gap="medium")
         destination = row_1[0].text_input(
             "Destination",
             placeholder="Marrakech, Paris, Rome...",
@@ -304,7 +308,15 @@ def _render_planning_form() -> tuple[
             value=int(st.session_state.get("planning_days", 3)),
             step=1,
         )
-        currency = row_1[2].selectbox(
+        adults = row_1[2].number_input(
+            "Adultes",
+            min_value=1,
+            max_value=9,
+            value=int(st.session_state.get("planning_adults", 1)),
+            step=1,
+            help="Utilisé pour rechercher les tarifs d’hébergement adaptés.",
+        )
+        currency = row_1[3].selectbox(
             "Devise",
             options=CURRENCIES,
             index=CURRENCIES.index(saved_currency)
@@ -313,16 +325,16 @@ def _render_planning_form() -> tuple[
         )
 
         row_2 = st.columns(
-            [0.55, 1.45],
+            [0.9, 1.1],
             gap="medium",
             vertical_alignment="bottom",
         )
         budget_enabled = row_2[0].checkbox(
-            "Budget défini",
+            "Fixer un budget",
             value=bool(st.session_state.get("planning_budget_enabled", True)),
         )
         budget = row_2[1].number_input(
-            "Budget disponible",
+            "Budget maximal",
             min_value=0.0,
             max_value=10_000_000.0,
             value=float(st.session_state.get("planning_budget", 2000.0)),
@@ -331,10 +343,34 @@ def _render_planning_form() -> tuple[
         )
 
         st.markdown(
+            '<div class="planning-form-subhead">Dates du séjour'
+            '<span>Facultatif · utile pour vérifier les tarifs d’hébergement</span>'
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        date_columns = st.columns(2, gap="medium")
+        check_in = date_columns[0].date_input(
+            "Arrivée",
+            value=st.session_state.get("planning_check_in"),
+            key="planning_check_in_input",
+        )
+        check_out = date_columns[1].date_input(
+            "Départ",
+            value=st.session_state.get("planning_check_out"),
+            key="planning_check_out_input",
+        )
+        st.markdown(
+            '<p class="planning-form-note">'
+            "Sans dates, les offres dépendantes de la disponibilité ne peuvent pas être confirmées."
+            "</p>",
+            unsafe_allow_html=True,
+        )
+
+        st.markdown(
             '<div class="planning-form-divider"></div>'
             '<div class="planning-form-step">'
             '<span class="planning-step-number">2</span>'
-            '<div><div class="planning-form-step-title">Vos envies</div>'
+            '<div><div class="planning-form-step-title">Vos préférences</div>'
             '<div class="planning-form-step-hint">'
             "Centres d'intérêt et contraintes de voyage"
             "</div></div></div>",
@@ -374,6 +410,9 @@ def _render_planning_form() -> tuple[
         float(budget),
         list(interests),
         list(constraints),
+        int(adults),
+        check_in,
+        check_out,
     )
 
 
@@ -394,11 +433,22 @@ def render_trip_planning(
         budget,
         interests,
         constraints,
+        adults,
+        check_in,
+        check_out,
     ) = _render_planning_form()
 
     if submitted:
         cleaned_destination = destination.strip()
-        if len(cleaned_destination) < 2:
+        stay_days = (check_out - check_in).days if check_in and check_out else days
+        if (check_in is None) != (check_out is None):
+            st.warning("Renseignez les deux dates, arrivée et départ, ou aucune.")
+        elif check_in and check_out and stay_days != days:
+            st.warning(
+                f"La durée saisie ({days} jours) ne correspond pas aux dates "
+                f"({stay_days} jours). Ajustez l'une des valeurs."
+            )
+        elif len(cleaned_destination) < 2:
             st.warning("Veuillez saisir une destination valide (2 caractères minimum).")
         else:
             st.session_state["planning_destination"] = cleaned_destination
@@ -408,16 +458,20 @@ def render_trip_planning(
             st.session_state["planning_budget"] = budget
             st.session_state["planning_interests"] = interests
             st.session_state["planning_constraints"] = constraints
+            st.session_state["planning_adults"] = adults
             with st.spinner("L'agent prépare votre itinéraire..."):
                 try:
                     result = api_client.plan_trip(
                         token,
                         destination=cleaned_destination,
                         days=days,
+                        adults=adults,
                         budget=budget if budget_enabled else None,
                         currency=currency,
                         interests=interests,
                         constraints=constraints,
+                        check_in_date=check_in.isoformat() if check_in else None,
+                        check_out_date=check_out.isoformat() if check_out else None,
                     )
                 except api_client.ApiError as exc:
                     if exc.status_code == 401:

@@ -147,6 +147,9 @@ def build_program(
     budget: float | None,
     tool_results: list[dict[str, Any]],
     constraints: list[str] | None = None,
+    check_in_date: str | None = None,
+    check_out_date: str | None = None,
+    adults: int = 1,
 ) -> dict[str, Any]:
     """Construit un programme cohérent via le moteur spatial modularisé."""
     program = build_itinerary(
@@ -159,11 +162,18 @@ def build_program(
         accommodations=_tool_places(tool_results, "search_accommodations"),
         activities=_tool_places(tool_results, "search_activities"),
         travel_mode=_travel_mode_from_constraints(constraints),
+        check_in_date=check_in_date,
+        check_out_date=check_out_date,
+        adults=adults,
     )
+    program["adults"] = max(1, min(9, int(adults)))
     program = enrich_program_with_official_tariffs(
         program,
         destination=destination,
         currency=currency,
+        check_in_date=check_in_date,
+        check_out_date=check_out_date,
+        adults=adults,
     )
     program["sources"] = _sources_from_program(program)
     return program
@@ -528,6 +538,9 @@ def organize_results_node(state: AgentState) -> dict[str, Any]:
                 updated_program,
                 destination=str(updated_program.get("destination") or ""),
                 currency=resolve_currency(updated_program.get("currency")),
+                check_in_date=updated_program.get("check_in_date"),
+                check_out_date=updated_program.get("check_out_date"),
+                adults=int(updated_program.get("adults") or 1),
             )
             updated_program["sources"] = _sources_from_program(updated_program)
         (
@@ -586,6 +599,9 @@ def organize_results_node(state: AgentState) -> dict[str, Any]:
                 budget=budget,
                 tool_results=tool_results,
                 constraints=list(entities.get("constraints") or []),
+                check_in_date=entities.get("check_in_date"),
+                check_out_date=entities.get("check_out_date"),
+                adults=int(entities.get("adults") or 1),
             )
             (
                 program,
@@ -615,10 +631,58 @@ def organize_results_node(state: AgentState) -> dict[str, Any]:
             )
             steps.append(f"Budget: {phase_label(budget_report)}")
     elif intent == Intent.BUDGET:
-        budget_report = _find_budget_report(tool_results)
-        if budget_report is not None:
-            updates["budget_report"] = budget_report
+        destination = str(entities.get("destination") or "").strip()
+        if destination and any(
+            result.get("tool") in SEARCH_TOOL_NAMES for result in tool_results
+        ):
+            try:
+                days = max(1, int(entities.get("duration_days") or 3))
+            except (TypeError, ValueError):
+                days = 3
+            currency = resolve_currency(entities.get("currency"))
+            budget_value = entities.get("budget")
+            budget = float(budget_value) if budget_value is not None else None
+            program = build_program(
+                destination,
+                days,
+                currency=currency,
+                budget=budget,
+                tool_results=tool_results,
+                constraints=list(entities.get("constraints") or []),
+                check_in_date=entities.get("check_in_date"),
+                check_out_date=entities.get("check_out_date"),
+                adults=int(entities.get("adults") or 1),
+            )
+            (
+                program,
+                budget_report,
+                tool_results,
+                budget_validation,
+                budget_alternatives,
+            ) = _finalize_plan_budget(
+                program,
+                tool_results,
+                destination=destination,
+                days=days,
+                budget=budget,
+                currency=currency,
+            )
+            updates.update(
+                {
+                    "program": program,
+                    "budget_report": budget_report,
+                    "budget_validation": budget_validation,
+                    "budget_alternatives": budget_alternatives,
+                    "tool_results": tool_results,
+                }
+            )
+            steps.append(f"Programme budgétaire construit pour {destination}")
             steps.append(f"Budget: {phase_label(budget_report)}")
+        else:
+            budget_report = _find_budget_report(tool_results)
+            if budget_report is not None:
+                updates["budget_report"] = budget_report
+                steps.append(f"Budget: {phase_label(budget_report)}")
 
     budget_report = updates.get("budget_report")
     if isinstance(budget_report, dict):

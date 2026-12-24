@@ -103,11 +103,16 @@ def _transport_items(
     *,
     destination: str,
     currency: str,
+    check_in_date: str | None = None,
+    check_out_date: str | None = None,
+    adults: int = 1,
 ) -> list[dict[str, Any]]:
     if not legs:
         return []
-    mode = str(legs[0].get("mode") or "foot")
-    if mode == "foot":
+    if all(
+        str(leg.get("mode") or "").strip().lower() == "foot"
+        for leg in legs
+    ):
         distance = sum(float(leg.get("distance_km") or 0.0) for leg in legs)
         duration = sum(float(leg.get("duration_minutes") or 0.0) for leg in legs)
         return [
@@ -120,6 +125,7 @@ def _transport_items(
                 "price_source_name": "Déplacement à pied",
                 "price_source_url": None,
                 "price_reliability": "free_mode",
+                "price_retrieved_at": legs[0].get("retrieved_at"),
                 "distance_km": round(distance, 3),
                 "duration_minutes": round(duration, 1),
                 "note": "Trajet à pied : sans frais de transport.",
@@ -135,6 +141,9 @@ def _transport_items(
             leg,
             destination=destination,
             currency=currency,
+            check_in_date=check_in_date,
+            check_out_date=check_out_date,
+            adults=adults,
         )
         if cost is not None:
             items.append(
@@ -147,6 +156,7 @@ def _transport_items(
                     "price_source_name": cost.get("price_source_name"),
                     "price_source_url": cost.get("price_source_url"),
                     "price_reliability": cost.get("price_reliability"),
+                    "price_retrieved_at": cost.get("price_retrieved_at"),
                     "note": cost.get("note"),
                 }
             )
@@ -202,6 +212,10 @@ def attach_travel_plan(
                 raw_legs = routing.route_path(stops, selected_mode)
             if isinstance(raw_legs, list):
                 legs = [dict(leg) for leg in raw_legs if isinstance(leg, dict)]
+                for leg in legs:
+                    if not leg.get("mode"):
+                        # Le fournisseur a été appelé avec un profil explicite.
+                        leg["mode"] = selected_mode
         day["travel_legs"] = legs
         day["travel_distance_km"] = round(
             sum(float(leg.get("distance_km") or 0.0) for leg in legs), 3
@@ -215,6 +229,9 @@ def attach_travel_plan(
             legs,
             destination=destination,
             currency=selected_currency,
+            check_in_date=updated.get("check_in_date"),
+            check_out_date=updated.get("check_out_date"),
+            adults=int(updated.get("adults") or 1),
         )
         all_legs.extend(legs)
 
@@ -297,6 +314,9 @@ def build_itinerary(
     accommodations: Iterable[dict[str, Any]],
     activities: Iterable[dict[str, Any]],
     travel_mode: str | None = None,
+    check_in_date: str | None = None,
+    check_out_date: str | None = None,
+    adults: int = 1,
     route_provider: Callable[[list[dict[str, Any]], str], list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """Construit un itinéraire limité à trois lieux par jour avec trajets.
@@ -341,6 +361,9 @@ def build_itinerary(
         "days": duration,
         "currency": normalized_currency,
         "budget": budget,
+        "check_in_date": check_in_date,
+        "check_out_date": check_out_date,
+        "adults": max(1, min(9, int(adults))),
         "created_at": now,
         "updated_at": now,
         "items": items,

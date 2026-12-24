@@ -13,8 +13,9 @@ OSRM, connecteurs tarifaires officiels et interface Streamlit.
   avec repli Nominatim en cas d'indisponibilité.
 - **Planification complète** : itinéraire multi-jours sans répétition cyclique de lieux, de
   restaurants, d'hébergements ou d'activités ; trajets et coûts de transport par journée.
-- **Budget maîtrisé** : distinction stricte entre prix explicites, éléments sans prix et
-  estimation indicative ; aucune conversion de devise ni invention de tarif.
+- **Budget maîtrisé** : prix confirmés, estimations sourcées et prix indisponibles sont
+  distincts ; les prix sans devise ne sont pas calculés et les tarifs manquants ne valent
+  jamais zéro. Le solde et la moyenne journalière ne sont affichés que si calculables.
 - **Routage OSRM** : distances et durées réelles par mode (`foot`, `bike`, `car`) avec cache,
   disjoncteur et repli haversine explicitement marqué comme estimation.
 - **Tarifs officiels** : flux JSON/CSV configurés et lecture des sites officiels (JSON-LD
@@ -319,20 +320,33 @@ tool_node = build_tool_node()
 
 ## Tarifs officiels et provenance des prix
 
-Deux connecteurs sont disponibles dans `tools/tariffs.py` :
+Les connecteurs tarifaires et de change indépendants de Gemini sont :
 
 1. **Flux tarifaires officiels** (`OFFICIAL_TARIFF_FEEDS`) : fichiers locaux ou URL
    publiques JSON/CSV séparés par des virgules ou retours à la ligne. Chaque entrée fournit
    un nom, un prix, une devise explicite (ou une valeur gratuite reconnue), une URL source
    publique et éventuellement une date de validité, une catégorie, une destination, un mode
    et une unité. Les entrées expirées, non sourcées ou en devise inconnue sont ignorées.
+   Une source de réservation/API peut recevoir `destination`, `currency`, `check_in`,
+   `check_out` et `adults` via des placeholders URL, par exemple
+   `https://provider.example/rates?city={destination}&from={check_in}&to={check_out}`.
+   `OFFICIAL_TARIFF_API_KEY` est transmis en Bearer si le fournisseur utilise ce schéma.
+   Une entrée marquée `reliability: "estimated"` reste une estimation sourcée, jamais
+   un tarif confirmé. Chaque entrée doit conserver sa `source_url` réelle.
 2. **Sites officiels** : pour un lieu sans prix, lecture des offres structurées JSON-LD
    (`schema.org Offer`) ou des balises meta `product:price:amount` /
    `product:price:currency`, avec cache et limite `OFFICIAL_TARIFF_MAX_LOOKUPS`.
+3. **Amadeus Hotel Search** (`tools/amadeus.py`) : recherche OAuth en production
+   d'offres d'hôtels par géocode et dates, adultes et devise; le nom est rapproché
+   strictement avant d'attacher le total d'une chambre. L'environnement test est
+   exclu des prix utilisateur.
+4. **Change vers MAD** (`tools/exchange_rates.py`) : ExchangeRate-API Open Access
+   (quotidien, sans clé), ou Open Exchange Rates (horaire avec App ID configuré).
 
-Les tarifs obtenus sont attachés au lieu avec leur provenance (`official_feed` ou
-`official_website`) et ne remplacent pas un prix officiel déjà présent. La lecture des sites
-et flux distants passe par le contrôle SSRF décrit plus haut.
+Les tarifs obtenus sont attachés au lieu avec leur provenance, leur statut et leur date de
+récupération. Pour un hébergement avec dates, une offre statique « à partir de » sur le site
+ne remplace pas un tarif de séjour : un flux date-dépendant est nécessaire. La lecture des
+sites et flux distants passe par le contrôle SSRF décrit plus haut.
 
 ## Base de données et migrations Alembic
 
@@ -479,6 +493,10 @@ d'environnement ont priorité). Les valeurs par défaut de `Settings` sont indiq
 | `DEFAULT_TRAVEL_MODE` | `foot` | Mode de déplacement par défaut (`foot`, `bike`, `car`) |
 | `OFFICIAL_TARIFFS_ENABLED` | `true` | Active les connecteurs tarifaires officiels |
 | `OFFICIAL_TARIFF_FEEDS` | vide | Flux JSON/CSV ou fichiers locaux séparés par `,`/retours ligne |
+| `OFFICIAL_TARIFF_API_KEY` | vide | Jeton Bearer facultatif pour les flux d'API configurés |
+| `AMADEUS_API_KEY` / `AMADEUS_API_SECRET` | vides | Identifiants OAuth client-credentials pour Hotel Search |
+| `AMADEUS_ENVIRONMENT` | `test` | `test` ou `production` (les données de test ne sont pas des prix réels) |
+| `OPENEXCHANGERATES_APP_ID` | vide | App ID Open Exchange Rates (heure); sans clé, repli quotidien ExchangeRate-API Open Access |
 | `OFFICIAL_TARIFF_TIMEOUT_SECONDS` | `4.0` | Timeout de lecture des flux/sites officiels |
 | `OFFICIAL_TARIFF_CACHE_TTL_SECONDS` | `21600` | Durée de cache des tarifs (6 h) |
 | `OFFICIAL_TARIFF_MAX_LOOKUPS` | `4` | Nombre maximal de sites officiels lus par programme |
@@ -491,6 +509,36 @@ d'environnement ont priorité). Les valeurs par défaut de `Settings` sont indiq
 | `API_URL` | `http://localhost:8000` | **Frontend uniquement** : URL de l'API |
 | `RUN_LIVE_TESTS` | désactivé | **Tests uniquement** : `1` active le test réel Gemini |
 | `PYTHON` | `.venv/bin/python` ou `python3` | **scripts/check.sh** : interpréteur à utiliser |
+
+### Connecteurs réels et ordre de repli
+
+- **Hébergement** : les flux tarifaires configurés et les sites officiels sont
+  prioritaires. Avec `AMADEUS_API_KEY` et `AMADEUS_API_SECRET`, une offre
+  Amadeus est ensuite recherchée pour l'hôtel correspondant, les dates, le
+  nombre d'adultes et une chambre. La somme renvoyée est le total du séjour;
+  aucune donnée de l'environnement test n'est présentée comme prix réel.
+- **Restaurants, activités et transports** : il n'existe pas d'API publique
+  universelle qui fournisse les tarifs effectivement applicables à chaque
+  prestataire. Configurez les API/flux des opérateurs dans
+  `OFFICIAL_TARIFF_FEEDS`; les URL acceptent `{destination}`, `{currency}`,
+  `{check_in}`, `{check_out}`. Une ligne doit fournir `name`, `category`,
+  `price`, `currency`, `source_name`, `source_url`; elle peut aussi fournir
+  `mode`, `unit`, `reliability`, `retrieved_at`. Si une API ne retourne pas
+  de tarif, le prix reste indisponible. Google Places `priceLevel` n'est pas
+  un tarif unitaire et n'est donc pas transformé en prix de repas ou de ticket.
+- **Change** : les tarifs explicites en EUR, USD, GBP, CHF ou CAD sont
+  convertis en MAD à partir d'ExchangeRate-API Open Access (cours mis à jour
+  quotidiennement). `OPENEXCHANGERATES_APP_ID` active Open Exchange Rates et
+  ses mises à jour horaires. Le montant d'origine, le taux, la source et
+  l'heure du cours restent traçables; en cas de panne, la ligne reste
+  indisponible pour un total MAD. L'attribution requise par l'offre Open
+  Access est affichée dans la source liée au taux.
+
+Les fournisseurs sont optionnels. Pour vérifier une vraie offre Amadeus,
+configurez des identifiants autorisés dans `.env` et choisissez `production`;
+les tests automatiques utilisent des réponses HTTP contrôlées et ne prétendent
+pas prouver la disponibilité d'un tarif réel. Les paramètres de connexion et
+la présence des clés doivent être fournis par les comptes fournisseurs.
 
 ## Tests, qualité et CI
 

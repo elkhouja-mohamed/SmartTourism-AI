@@ -41,6 +41,9 @@ class QueryEntities(BaseModel):
             "Devise du budget (" + ", ".join(SUPPORTED_CURRENCIES) + ")"
         ),
     )
+    check_in_date: str | None = Field(default=None, description="Date d'arrivée ISO YYYY-MM-DD")
+    check_out_date: str | None = Field(default=None, description="Date de départ ISO YYYY-MM-DD")
+    adults: int | None = Field(default=None, ge=1, le=9, description="Nombre d'adultes pour la recherche d'hébergement")
     interests: list[str] = Field(
         default_factory=list,
         description="Centres d'intérêt : culture, histoire, plage, gastronomie...",
@@ -360,6 +363,19 @@ def extract_entities_from_rules(query: str) -> QueryEntities:
     normalized = _normalize(query)
     entities = QueryEntities()
 
+    # Dates explicitement saisies ou formulées en ISO ; elles sont conservées
+    # telles quelles pour les fournisseurs tarifaires date-dépendants.
+    date_matches = re.findall(r"\b(20\d{2}-\d{2}-\d{2})\b", query)
+    if len(date_matches) >= 2:
+        entities.check_in_date, entities.check_out_date = date_matches[:2]
+    adults_match = re.search(
+        r"\b(\d{1,2})\s*(?:adultes?|personnes?|voyageurs?)\b", query, re.IGNORECASE
+    )
+    if adults_match:
+        adults = int(adults_match.group(1))
+        if 1 <= adults <= 9:
+            entities.adults = adults
+
     destination = extract_destination_from_query(query)
     if destination:
         entities.destination = destination
@@ -501,6 +517,9 @@ def _merge_entities(primary: QueryEntities, fallback: QueryEntities) -> QueryEnt
         currency=primary.currency or fallback.currency,
         interests=list(dict.fromkeys([*primary.interests, *fallback.interests])),
         constraints=list(dict.fromkeys([*primary.constraints, *fallback.constraints])),
+        check_in_date=primary.check_in_date or fallback.check_in_date,
+        check_out_date=primary.check_out_date or fallback.check_out_date,
+        adults=primary.adults or fallback.adults,
     )
 
 
