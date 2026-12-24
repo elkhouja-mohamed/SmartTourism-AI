@@ -7,6 +7,7 @@ from ai_agent.intent import (
     QueryEntities,
     analyze_query,
     classify_intent_by_rules,
+    extract_destination_from_query,
     extract_entities_from_rules,
 )
 from ai_agent.state import Intent
@@ -113,6 +114,30 @@ def test_analyze_query_uses_llm_and_merges_entities():
     assert analysis.entities.duration_days == 4
     assert "culture" in analysis.entities.interests
     assert "petit budget" in analysis.entities.constraints
+
+
+def test_rules_follow_up_questions_do_not_invent_a_destination():
+    follow_ups = [
+        "Peux-tu m'en dire plus sur le Jardin Majorelle ?",
+        "Donne-moi plus de détails sur le premier",
+        "Et le deuxième ?",
+        "Où se trouve-t-il ?",
+        "Parle-moi du Palais Bahia",
+    ]
+    for query in follow_ups:
+        assert extract_destination_from_query(query) is None, query
+
+
+def test_rules_follow_up_keeps_previous_destination_from_history():
+    analysis = analyze_query(
+        "Donne-moi plus de détails sur le premier",
+        use_llm=False,
+        history=[
+            {"role": "user", "content": "Où manger à Marrakech ?"},
+            {"role": "assistant", "content": "Voici Chez Ali et Nomad."},
+        ],
+    )
+    assert analysis.entities.destination == "Marrakech"
 
 
 def test_analyze_query_falls_back_when_llm_errors():

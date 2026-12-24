@@ -215,9 +215,27 @@ _DESTINATION_STOPWORDS = _STOP_DESTINATIONS | {
     "sortir", "decouvrir", "découvrir", "explorer", "voyager", "partir",
     "aller", "reserver", "réserver", "trouver", "cherche", "chercher",
     "veux", "voudrais", "aimerais", "peux", "peut", "faut", "est", "sont",
-    "quoi", "que", "qui", "dont", "avec", "sans", "enfant", "enfants",
+    "quoi", "que", "qui", "dont", "enfant", "enfants",
     "famille", "culture", "culturel", "culturelle", "nature", "plage",
-    "gastronomie", "shopping", "aventure", "petit", "budget",
+    "gastronomie", "shopping", "aventure", "petit",
+    # Verbes et formulations des questions de suivi : « m'en dire plus »,
+    # « donne-moi plus de détails », « parle-moi du premier », etc. Sans ces
+    # mots, l'extraction par règles prenait « Dire » ou « Donne » pour une
+    # destination et écrasait la ville du contexte conversationnel.
+    "dire", "dis", "dit", "donne", "donner", "donne-moi", "savoir", "explique",
+    "expliquer", "parle", "parler", "decris", "décris", "decrire", "décrire",
+    "montre", "montrer", "propose", "proposer", "suggere", "suggère",
+    "recommande", "recommander", "detail", "détail", "details", "détails",
+    "info", "infos", "information", "informations", "davantage", "autre",
+    "autres", "premier", "premiere", "première", "deuxieme", "deuxième",
+    "second", "seconde", "troisieme", "troisième", "dernier", "derniere",
+    "dernière", "celui", "celle", "ceux", "celles", "lequel", "laquelle",
+    "lesquels", "lesquelles", "quand", "pourquoi", "comment",
+    "combien", "pourrais", "pourriez", "svp", "stp", "merci", "bonjour", "salut", "oui", "non",
+    "aussi", "encore", "ensuite", "apres", "après", "avant", "maintenant",
+    "actuel", "actuelle", "actuellement", "meme", "même", "seul", "seule",
+    "tous", "toutes", "tout", "toute", "quelque", "quelques", "moi", "toi",
+    "nous", "vous", "m'en", "t'en", "l'", "d'",
 }
 
 
@@ -310,7 +328,13 @@ def extract_destination_from_query(query: str) -> str | None:
             return candidate
 
     # 4. Destination en tête de phrase : « Marrakech : que visiter ? ».
-    lead_match = re.match(r"^\s*([A-ZÀ-Ý][\wÀ-ÿ'’-]+(?:\s+[A-ZÀ-Ý][\wÀ-ÿ'’-]+)*)\s*[,:;?!-]", query)
+    # Le séparateur ne doit pas être un trait d'union collé à un mot
+    # (« Donne-moi » ne doit pas être coupé en « Donne »).
+    lead_match = re.match(
+        r"^\s*([A-ZÀ-Ý][\wÀ-ÿ'’-]+(?:\s+[A-ZÀ-Ý][\wÀ-ÿ'’-]+)*)\s*"
+        r"(?:[,:;?!]|\s[-–—]\s)",
+        query,
+    )
     if lead_match:
         candidate = _clean_destination_value(lead_match.group(1))
         if candidate and _normalize(candidate) not in _STOP_DESTINATIONS:
