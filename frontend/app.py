@@ -36,6 +36,16 @@ _CSS = """
     .stApp {
         background: linear-gradient(135deg, #f4fbfa 0%, #eef4ff 100%);
     }
+    /* Masquer la barre d'outils Streamlit (Stop, Deploy, menu) */
+    [data-testid="stHeader"],
+    [data-testid="stToolbar"],
+    [data-testid="stDecoration"],
+    [data-testid="stStatusWidget"] {
+        display: none !important;
+    }
+    .block-container {
+        padding-top: 1.75rem !important;
+    }
     /* Icônes Lucide intégrées au contenu */
     .lucide {
         display: inline-block;
@@ -1127,6 +1137,34 @@ _CSS = """
         font-size: 0.82rem;
         font-style: italic;
     }
+    .itinerary-travel {
+        padding: 0.55rem 0.7rem;
+        border-radius: 10px;
+        background: #f0f9ff;
+        border: 1px solid #bae6fd;
+        color: #0c4a6e;
+    }
+    .itinerary-travel .itinerary-section-title {
+        margin-bottom: 0.3rem;
+        color: #0369a1;
+    }
+    .itinerary-travel-leg {
+        font-size: 0.78rem;
+        line-height: 1.5;
+    }
+    .itinerary-travel-leg + .itinerary-travel-leg {
+        margin-top: 0.2rem;
+        padding-top: 0.2rem;
+        border-top: 1px dashed rgba(3, 105, 161, 0.16);
+    }
+    .itinerary-travel-leg a {
+        color: #0f766e;
+        font-weight: 600;
+        text-decoration: none;
+    }
+    .itinerary-travel-leg a:hover {
+        text-decoration: underline;
+    }
     .itinerary-notes {
         padding: 0.45rem 0.65rem;
         border-radius: 10px;
@@ -1721,40 +1759,39 @@ def _render_auth_screen() -> None:
                 """,
                 unsafe_allow_html=True,
             )
-        with auth_col:
-            with st.container(key="auth_panel"):
-                notice = st.session_state.pop("auth_notice", None)
-                if notice:
-                    st.info(notice)
+        with auth_col, st.container(key="auth_panel"):
+            notice = st.session_state.pop("auth_notice", None)
+            if notice:
+                st.info(notice)
 
-                nav_col_1, nav_col_2 = st.columns(2)
-                with nav_col_1:
-                    if st.button(
-                        "Connexion",
-                        type="primary"
-                        if st.session_state["auth_view"] == "login"
-                        else "secondary",
-                        width="stretch",
-                        key="auth_login_tab",
-                    ):
-                        st.session_state["auth_view"] = "login"
-                        st.rerun()
-                with nav_col_2:
-                    if st.button(
-                        "Créer un compte",
-                        type="primary"
-                        if st.session_state["auth_view"] == "signup"
-                        else "secondary",
-                        width="stretch",
-                        key="auth_signup_tab",
-                    ):
-                        st.session_state["auth_view"] = "signup"
-                        st.rerun()
+            nav_col_1, nav_col_2 = st.columns(2)
+            with nav_col_1:
+                if st.button(
+                    "Connexion",
+                    type="primary"
+                    if st.session_state["auth_view"] == "login"
+                    else "secondary",
+                    width="stretch",
+                    key="auth_login_tab",
+                ):
+                    st.session_state["auth_view"] = "login"
+                    st.rerun()
+            with nav_col_2:
+                if st.button(
+                    "Créer un compte",
+                    type="primary"
+                    if st.session_state["auth_view"] == "signup"
+                    else "secondary",
+                    width="stretch",
+                    key="auth_signup_tab",
+                ):
+                    st.session_state["auth_view"] = "signup"
+                    st.rerun()
 
-                if st.session_state["auth_view"] == "signup":
-                    render_signup(_handle_auth_success)
-                else:
-                    render_login(_handle_auth_success)
+            if st.session_state["auth_view"] == "signup":
+                render_signup(_handle_auth_success)
+            else:
+                render_login(_handle_auth_success)
 
 
 user = st.session_state.get("auth_user")

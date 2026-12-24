@@ -108,3 +108,120 @@ def test_program_sources_deduplicates_by_url():
         "https://example.com/balade",
     ]
     assert sources[0]["place"] == "Jardin Majorelle"
+
+
+def test_day_card_renders_travel_legs_and_provenance_links():
+    html = _day_card_html(
+        {
+            "day": 1,
+            "places": [
+                {
+                    "name": "Jardin Majorelle",
+                    "category": "attraction",
+                    "price": "100 MAD",
+                    "price_currency": "MAD",
+                    "price_source_name": "Office du Tourisme",
+                    "price_source_url": "https://tourisme.gov.ma/jardin",
+                    "source_url": "https://www.openstreetmap.org/node/1",
+                    "source_name": "OpenStreetMap",
+                }
+            ],
+            "travel_legs": [
+                {
+                    "from_name": "Jardin Majorelle",
+                    "to_name": "Le Jardin",
+                    "mode": "foot",
+                    "distance_km": 1.2,
+                    "duration_minutes": 15.0,
+                    "is_estimate": False,
+                    "source_name": "OSRM (OpenStreetMap)",
+                    "source_url": "https://routing.openstreetmap.de/route",
+                },
+                {
+                    "from_name": "Le Jardin",
+                    "to_name": "Riad Yasmine",
+                    "mode": "foot",
+                    "distance_km": 2.5,
+                    "duration_minutes": 65.0,
+                    "is_estimate": True,
+                    "source_url": None,
+                },
+            ],
+        },
+        1,
+    )
+
+    assert "itinerary-travel" in html
+    assert "Déplacements" in html
+    assert "Jardin Majorelle → Le Jardin : 1,2 km · 15 min (réel)" in html
+    assert "Le Jardin → Riad Yasmine : 2,5 km · 1 h 05 (estimé)" in html
+    assert 'href="https://routing.openstreetmap.de/route"' in html
+    assert 'href="https://tourisme.gov.ma/jardin"' in html
+    assert "Office du Tourisme" in html
+
+
+def test_program_sources_include_price_transport_and_routing_sources():
+    program = {
+        "items": [
+            {
+                "day": 1,
+                "places": [
+                    {
+                        "name": "Musée",
+                        "price_source_name": "Ministère du Tourisme",
+                        "price_source_url": "https://tourisme.gov.ma/tarifs",
+                        "source_url": "https://www.openstreetmap.org/node/1",
+                        "source_name": "OpenStreetMap",
+                    }
+                ],
+                "transport_items": [
+                    {
+                        "name": "Transport jour 1",
+                        "price_source_name": "Taxi officiel",
+                        "price_source_url": "https://transport.gov.ma/taxi",
+                        "source_url": "https://routing.openstreetmap.de/route",
+                        "source_name": "OSRM",
+                    }
+                ],
+            }
+        ],
+        "travel_summary": {
+            "sources": [
+                {
+                    "name": "OSRM (OpenStreetMap, foot)",
+                    "url": "https://routing.openstreetmap.de/route",
+                }
+            ]
+        },
+    }
+
+    sources = program_sources(program)
+    urls = [source["url"] for source in sources]
+    assert urls == [
+        "https://tourisme.gov.ma/tarifs",
+        "https://www.openstreetmap.org/node/1",
+        "https://transport.gov.ma/taxi",
+        "https://routing.openstreetmap.de/route",
+    ]
+    assert any(source["place"] == "Transport jour 1" for source in sources)
+
+    travel_only = program_sources(
+        {
+            "items": [],
+            "travel_summary": {
+                "sources": [
+                    {
+                        "name": "OSRM (OpenStreetMap, foot)",
+                        "url": "https://routing.openstreetmap.de/route",
+                    }
+                ]
+            },
+        }
+    )
+    assert travel_only == [
+        {
+            "name": "OSRM (OpenStreetMap, foot)",
+            "url": "https://routing.openstreetmap.de/route",
+            "place": "Itinéraire",
+        }
+    ]

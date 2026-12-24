@@ -1057,3 +1057,123 @@ def test_budget_open_itinerary_navigates_to_planning():
         assert any(
             button.key == "planning_continue_chat" for button in at.button
         )
+
+
+def test_planning_page_renders_travel_and_optimization_feedback():
+    program = {
+        **SAMPLE_PROGRAM,
+        "items": [
+            {
+                **SAMPLE_PROGRAM["items"][0],
+                "travel_legs": [
+                    {
+                        "from_name": "Jardin Majorelle",
+                        "to_name": "Le Jardin",
+                        "mode": "foot",
+                        "distance_km": 1.2,
+                        "duration_minutes": 15.0,
+                        "is_estimate": False,
+                        "source_name": "OSRM (OpenStreetMap)",
+                        "source_url": "https://routing.openstreetmap.de/route",
+                    }
+                ],
+            }
+        ],
+        "travel_summary": {
+            "mode": "foot",
+            "leg_count": 1,
+            "total_distance_km": 1.2,
+            "total_duration_minutes": 15.0,
+            "real_route_legs": 1,
+            "estimated_legs": 0,
+            "sources": [
+                {
+                    "name": "OSRM (OpenStreetMap)",
+                    "url": "https://routing.openstreetmap.de/route",
+                }
+            ],
+        },
+    }
+    report = {
+        **SAMPLE_BUDGET_REPORT,
+        "known_total": 100.0,
+        "budget": 1500.0,
+        "budget_status": "within_budget",
+        "missing_price_items": [],
+        "unknown_expenses": [],
+        "known_items": [
+            {
+                "name": "Riad Bahia",
+                "price": 100.0,
+                "currency": "MAD",
+                "source_url": "https://www.openstreetmap.org/node/2",
+            }
+        ],
+        "breakdown": {
+            "lodging": 50.0,
+            "food": 20.0,
+            "activities": 0.0,
+            "transport": 30.0,
+            "other": 0.0,
+        },
+    }
+    alternatives = {
+        "needed": True,
+        "applied": True,
+        "changes": [
+            {
+                "day": 1,
+                "slot": "restaurant",
+                "previous": "Le Jardin",
+                "new": "Resto pas cher",
+                "saving": 50.0,
+            }
+        ],
+        "estimated_savings": 50.0,
+        "currency": "MAD",
+        "alternatives": [
+            {
+                "action": "free_activities",
+                "description": "Privilégier les jardins gratuits.",
+            }
+        ],
+    }
+    with (
+        patch("frontend.api_client.me", return_value=USER),
+        patch(
+            "frontend.api_client.get_latest_plan",
+            return_value={
+                "found": True,
+                "conversation_id": 9,
+                "program": program,
+                "budget_report": report,
+                "budget_validation": {"valid": True, "warnings": [], "errors": []},
+                "budget_alternatives": alternatives,
+                "places": [SAMPLE_PLACE],
+                "entities": {"destination": "Marrakech"},
+                "created_at": "2026-12-21T10:00:00",
+            },
+        ),
+        patch("frontend.components.map_view.st_folium"),
+    ):
+        at = _run_app_with_nav("planning")
+        assert not at.exception
+        markdown_values = [item.value for item in at.markdown]
+        assert any("itinerary-travel" in value for value in markdown_values)
+        assert any("Déplacements" in value for value in markdown_values)
+        assert any("1,2 km" in value for value in markdown_values)
+        assert any("15 min" in value for value in markdown_values)
+        assert any("Transport" in value for value in markdown_values)
+        assert any(
+            "Privilégier les jardins gratuits." in value for value in markdown_values
+        )
+        assert any(
+            "Optimisation automatique appliquée" in item.value
+            and "50 MAD" in item.value
+            for item in at.success
+        )
+        assert any(
+            "Jour 1" in item.value
+            and "Le Jardin → Resto pas cher" in item.value
+            for item in at.caption
+        )

@@ -130,8 +130,6 @@ def render_user_space(
 ) -> None:
     """Affiche le profil et l'historique personnel de l'utilisateur connecté."""
     first_name = user.get("first_name", "")
-    last_name = user.get("last_name", "")
-    email = user.get("email", "")
 
     st.markdown(
         f'<h2 class="page-heading">{lucide_icon("user-round", size=24)}'
@@ -139,15 +137,6 @@ def render_user_space(
         unsafe_allow_html=True,
     )
     st.caption("Retrouvez ici votre profil et toutes vos conversations avec l'agent.")
-
-    with st.container(border=True):
-        profile_col, info_col = st.columns([1, 2])
-        profile_col.markdown(f"### {first_name} {last_name}")
-        profile_col.caption(email)
-        info_col.write(
-            "Votre espace est strictement personnel : seules vos propres "
-            "recherches et planifications sont visibles ici."
-        )
 
     _render_profile_forms(token, user, on_session_expired)
 

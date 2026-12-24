@@ -81,6 +81,15 @@ def _place_card_html(place: dict[str, Any]) -> str:
             f'<a href="{escape(source_url, quote=True)}" target="_blank" '
             f'rel="noopener noreferrer">{escape(source_name)}</a>'
         )
+    price_source_url = _safe_url(place.get("price_source_url"))
+    if price_source_url and price_source_url != source_url:
+        price_source_name = str(
+            place.get("price_source_name") or "Source du prix"
+        )
+        links.append(
+            f'<a href="{escape(price_source_url, quote=True)}" target="_blank" '
+            f'rel="noopener noreferrer">{escape(price_source_name)}</a>'
+        )
 
     meta_html = (
         f'<div class="itinerary-meta">{" · ".join(meta_parts)}</div>'
@@ -95,6 +104,67 @@ def _place_card_html(place: dict[str, Any]) -> str:
         f'<div class="itinerary-place-head"><span class="itinerary-place-name">{name}'
         f"</span>{category_html}</div>"
         f"{meta_html}{links_html}</div>"
+    )
+
+
+def _format_distance(value: Any) -> str | None:
+    try:
+        amount = float(value)
+    except (TypeError, ValueError):
+        return None
+    if amount < 1:
+        return f"{round(amount * 1000)} m"
+    return f"{amount:.1f} km".replace(".", ",")
+
+
+def _format_duration(value: Any) -> str | None:
+    try:
+        minutes = float(value)
+    except (TypeError, ValueError):
+        return None
+    if minutes < 60:
+        return f"{round(minutes)} min"
+    hours, remaining = divmod(round(minutes), 60)
+    if remaining:
+        return f"{hours} h {remaining:02d}"
+    return f"{hours} h"
+
+
+def _travel_html(item: dict[str, Any]) -> str:
+    legs = [
+        leg for leg in (item.get("travel_legs") or [])
+        if isinstance(leg, dict)
+    ]
+    if not legs:
+        return ""
+    rows: list[str] = []
+    for leg in legs:
+        origin = escape(str(leg.get("from_name") or "Étape"))
+        destination = escape(str(leg.get("to_name") or "Étape"))
+        distance = _format_distance(leg.get("distance_km"))
+        duration = _format_duration(leg.get("duration_minutes"))
+        details = " · ".join(part for part in (distance, duration) if part)
+        estimate = "estimé" if leg.get("is_estimate") else "réel"
+        source_url = _safe_url(leg.get("source_url"))
+        if source_url:
+            source_label = escape(str(leg.get("source_name") or "Source"))
+            source_html = (
+                f' · <a href="{escape(source_url, quote=True)}" '
+                f'target="_blank" rel="noopener noreferrer">{source_label}</a>'
+            )
+        else:
+            source_html = ""
+        rows.append(
+            '<div class="itinerary-travel-leg">'
+            f"{origin} → {destination}"
+            + (f" : {escape(details)}" if details else "")
+            + f" ({estimate}){source_html}</div>"
+        )
+    return (
+        '<div class="itinerary-travel">'
+        '<div class="itinerary-section-title">Déplacements</div>'
+        + "".join(rows)
+        + "</div>"
     )
 
 
@@ -139,6 +209,7 @@ def _day_card_html(item: dict[str, Any], index: int) -> str:
             f"{escape(' · '.join(notes))}</div>"
         )
 
+    travel_html = _travel_html(item)
     visit_count = len(places)
     count_label = f"{visit_count} visite{'s' if visit_count > 1 else ''}"
     return (
@@ -147,7 +218,8 @@ def _day_card_html(item: dict[str, Any], index: int) -> str:
         f'<span class="itinerary-day-badge">Jour {escape(str(day))}</span>'
         f'<span class="itinerary-day-count">{count_label}</span>'
         "</div>"
-        f'<div class="itinerary-day-body">{visits_html}{slots_html}{notes_html}</div>'
+        f'<div class="itinerary-day-body">{visits_html}{slots_html}'
+        f"{travel_html}{notes_html}</div>"
         "</div>"
     )
 
@@ -168,21 +240,83 @@ def program_sources(program: dict[str, Any] | None) -> list[dict[str, str]]:
         for place in places:
             if not isinstance(place, dict):
                 continue
-            url = place.get("source_url")
-            if not url or url in seen:
-                continue
-            seen.add(str(url))
-            sources.append(
-                {
-                    "name": str(
+            candidates: list[tuple[Any, Any]] = []
+            if place.get("price_source_url"):
+                candidates.append(
+                    (
+                        place.get("price_source_url"),
+                        place.get("price_source_name")
+                        or place.get("source_name")
+                        or place.get("source")
+                        or "Source du prix",
+                    )
+                )
+            if place.get("source_url"):
+                candidates.append(
+                    (
+                        place.get("source_url"),
                         place.get("source_name")
                         or place.get("source")
-                        or "OpenStreetMap"
-                    ),
-                    "url": str(url),
-                    "place": str(place.get("name") or ""),
-                }
-            )
+                        or "OpenStreetMap",
+                    )
+                )
+            for url, source_name in candidates:
+                if not url or url in seen:
+                    continue
+                seen.add(str(url))
+                sources.append(
+                    {
+                        "name": str(source_name),
+                        "url": str(url),
+                        "place": str(place.get("name") or ""),
+                    }
+                )
+        for transport_item in item.get("transport_items") or []:
+            if not isinstance(transport_item, dict):
+                continue
+            candidates = []
+            if transport_item.get("price_source_url"):
+                candidates.append(
+                    (
+                        transport_item.get("price_source_url"),
+                        transport_item.get("price_source_name")
+                        or transport_item.get("source_name")
+                        or "Tarif transport",
+                    )
+                )
+            if transport_item.get("source_url"):
+                candidates.append(
+                    (
+                        transport_item.get("source_url"),
+                        transport_item.get("source_name") or "Routage",
+                    )
+                )
+            for url, source_name in candidates:
+                if not url or url in seen:
+                    continue
+                seen.add(str(url))
+                sources.append(
+                    {
+                        "name": str(source_name),
+                        "url": str(url),
+                        "place": str(transport_item.get("name") or ""),
+                    }
+                )
+    travel_sources = (program.get("travel_summary") or {}).get("sources") or []
+    for source in travel_sources:
+        if not isinstance(source, dict):
+            continue
+        url = source.get("url")
+        if not url or url in seen:
+            continue
+        seen.add(str(url))
+        sources.append(
+            {
+                "name": str(source.get("name") or "Routage"),
+                "url": str(url),
+                "place": "Itinéraire",
+            }
+        )
     return sources
 
 
@@ -216,6 +350,15 @@ def render_itinerary(
             f'<span class="itinerary-pill">Budget {escape(budget_text)} '
             f"{escape(currency)}</span>"
         )
+    travel = program.get("travel_summary") or {}
+    if isinstance(travel, dict) and travel.get("leg_count"):
+        distance = _format_distance(travel.get("total_distance_km"))
+        duration = _format_duration(travel.get("total_duration_minutes"))
+        details = " · ".join(part for part in (distance, duration) if part)
+        if details:
+            meta_pills.append(
+                f'<span class="itinerary-pill">Déplacements : {escape(details)}</span>'
+            )
     if program.get("updated_at"):
         meta_pills.append(
             '<span class="itinerary-pill itinerary-pill-muted">Mis à jour : '

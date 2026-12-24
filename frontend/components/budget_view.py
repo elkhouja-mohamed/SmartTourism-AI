@@ -10,6 +10,7 @@ BREAKDOWN_LABELS = {
     "lodging": ("Hébergement", "#0f766e"),
     "food": ("Restauration", "#ea580c"),
     "activities": ("Activités & visites", "#2563eb"),
+    "transport": ("Transport", "#0891b2"),
     "other": ("Autres dépenses", "#7c3aed"),
 }
 

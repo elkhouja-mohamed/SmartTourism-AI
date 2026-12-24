@@ -217,6 +217,28 @@ def _render_plan(plan: dict[str, Any]) -> None:
             detail_key="planning_budget_detail",
         )
         alternatives = plan.get("budget_alternatives") or {}
+        if isinstance(alternatives, dict) and alternatives.get("applied"):
+            changes = alternatives.get("changes") or []
+            savings = alternatives.get("estimated_savings")
+            currency = str(alternatives.get("currency") or program.get("currency") or "MAD")
+            st.success(
+                f"Optimisation automatique appliquée : {len(changes)} changement(s)"
+                + (
+                    f", économie estimée {float(savings):g} {currency}"
+                    if savings is not None
+                    else ""
+                )
+            )
+            for change in changes[:8]:
+                if not isinstance(change, dict):
+                    continue
+                day = change.get("day")
+                previous = change.get("previous") or "aucun"
+                replacement = change.get("new") or "supprimé"
+                st.caption(
+                    f"Jour {day} · {change.get('slot')} : "
+                    f"{previous} → {replacement}"
+                )
         if isinstance(alternatives, dict) and alternatives.get("needed"):
             st.markdown(
                 '<div class="planning-section-title">Alternatives proposées</div>',
