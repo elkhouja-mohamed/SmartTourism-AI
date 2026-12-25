@@ -68,6 +68,18 @@ class PlaceRecord(Base):
         return f"PlaceRecord(id={self.id!r}, name={self.name!r}, city={self.city!r})"
 
 
+class TavilySearchCacheRecord(Base):
+    """Réponse Tavily persistée pour éviter les recherches identiques."""
+
+    __tablename__ = "tavily_search_cache"
+
+    cache_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    cached_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=utc_now, index=True
+    )
+
+
 class UserRecord(Base):
     """Compte utilisateur de la plateforme."""
 

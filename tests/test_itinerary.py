@@ -42,7 +42,7 @@ def test_place_card_keeps_safe_website_and_source_links():
     assert 'href="https://www.openstreetmap.org/node/1"' in html
     assert "OpenStreetMap" in html
     assert "Site web" in html
-    assert "Tarif indisponible" in html
+    assert "Prix non communiqué par la source" in html
 
 
 def test_place_card_distinguishes_official_and_declared_prices():
@@ -101,7 +101,7 @@ def test_place_card_uses_distinct_confirmed_estimated_and_unavailable_badges():
     assert "itinerary-price-estimated" in estimated
     assert "Estimé" in estimated
     assert "itinerary-price-unavailable" in unavailable
-    assert "Prix indisponible" in unavailable
+    assert "Non communiqué par la source" in unavailable
 
 
 def test_day_card_places_travel_distance_duration_and_cost_in_dedicated_section():
@@ -318,7 +318,7 @@ def test_day_card_renders_transport_cost_and_unavailable_status():
     assert "itinerary-price-confirmed" in html
     assert "Taxi retour" in html
     assert "itinerary-price-unavailable" in html
-    assert "Indisponible" in html
+    assert "Non communiqué" in html
 
 
 def test_program_sources_include_price_transport_and_routing_sources():

@@ -189,6 +189,29 @@ def _format_budget_lines(report: dict[str, Any] | None) -> list[str]:
             "Estimation calculée à partir des tarifs disponibles ; les autres "
             "dépenses restent à confirmer."
         )
+    pedagogical = report.get("pedagogical_estimate")
+    if isinstance(pedagogical, dict) and pedagogical.get("total") is not None:
+        pedagogical_currency = pedagogical.get("currency") or currency
+        lines.append(
+            f"Estimation pédagogique non sourcée : environ "
+            f"{float(pedagogical['total']):.2f} {pedagogical_currency}."
+        )
+        if pedagogical.get("remaining") is not None:
+            lines.append(
+                f"Solde approximatif : "
+                f"{float(pedagogical['remaining']):.2f} {pedagogical_currency}."
+            )
+        if not pedagogical.get("complete"):
+            lines.append(
+                "Estimation partielle : certains postes ne sont pas couverts "
+                "par les hypothèses pédagogiques."
+            )
+        lines.append(
+            "Cette estimation repose sur des hypothèses simplifiées à but "
+            "pédagogique et ne remplace pas des tarifs réels."
+        )
+    elif report.get("pedagogical_estimate_error"):
+        lines.append(str(report["pedagogical_estimate_error"]))
     elif missing or known_total is None:
         lines.append(
             "Estimation totale indisponible : les sources ne donnent pas "

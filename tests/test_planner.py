@@ -74,6 +74,105 @@ def test_budget_breakdown_and_missing_expenses_are_explicit():
     assert report["breakdown_missing"]["activities"] == 1
 
 
+def test_pedagogical_estimate_uses_duration_travelers_and_keeps_source_total_separate():
+    report = calculate_planning_budget(
+        "Marrakech",
+        days=3,
+        adults=6,
+        budget=2000,
+        currency="MAD",
+        items=[
+            {"name": "Riad", "category": "hotel", "price": None},
+            {"name": "Restaurant", "category": "restaurant", "price": None},
+            {"name": "Musée", "category": "museum", "price": None},
+            {"name": "Taxi", "category": "transport", "price": None},
+            {
+                "name": "Marche",
+                "category": "transport",
+                "price": "Gratuit",
+                "price_reliability": "free_mode",
+            },
+        ],
+    )
+
+    estimate = report["pedagogical_estimate"]
+    assert report["known_total"] == 0.0
+    assert report["estimated_total"] == 0.0
+    assert report["estimated_price_items"] == []
+    assert estimate["assumed_total"] == 5190.0
+    assert estimate["total"] == 5190.0
+    assert estimate["remaining"] == -3190.0
+    assert estimate["complete"] is True
+    assert report["pedagogical_breakdown"] == {
+        "lodging": 3000.0,
+        "food": 1440.0,
+        "activities": 600.0,
+        "transport": 150.0,
+        "other": 0.0,
+    }
+
+
+def test_pedagogical_estimate_converts_mad_assumptions_to_selected_currency(monkeypatch):
+    monkeypatch.setattr(
+        "planner.budget.convert_to_mad",
+        lambda amount, currency: {
+            "amount": amount * 10,
+            "source_name": "Exchange source",
+            "source_url": "https://rates.example/latest",
+        },
+    )
+
+    report = calculate_planning_budget(
+        "Marrakech",
+        days=2,
+        adults=2,
+        budget=100,
+        currency="EUR",
+        items=[{"name": "Restaurant", "category": "restaurant", "price": None}],
+    )
+
+    assert report["pedagogical_estimate"]["total"] == 82.0
+    assert report["pedagogical_estimate"]["remaining"] == 18.0
+    assert report["pedagogical_estimate"]["exchange_source_url"] == (
+        "https://rates.example/latest"
+    )
+
+
+def test_pedagogical_estimate_keeps_partial_balance_unavailable(monkeypatch):
+    monkeypatch.setattr("planner.budget.convert_to_mad", lambda *_args: None)
+    report = calculate_planning_budget(
+        "Marrakech",
+        days=3,
+        adults=2,
+        budget=1000,
+        currency="EUR",
+        items=[{"name": "Restaurant", "category": "restaurant", "price": None}],
+    )
+
+    assert report["pedagogical_estimate"] is None
+    assert "taux de conversion vers EUR indisponible" in (
+        report["pedagogical_estimate_error"]
+    )
+
+
+def test_partial_pedagogical_estimate_does_not_claim_a_complete_remaining_balance():
+    report = calculate_planning_budget(
+        "Marrakech",
+        days=3,
+        adults=2,
+        budget=1000,
+        currency="MAD",
+        items=[
+            {"name": "Restaurant", "category": "restaurant", "price": None},
+            {"name": "Souvenir", "category": "shopping", "price": None},
+        ],
+    )
+
+    assert report["pedagogical_estimate"]["assumed_total"] == 1480.0
+    assert report["pedagogical_estimate"]["complete"] is False
+    assert report["pedagogical_estimate"]["remaining"] is None
+
+
 def test_budget_breakdown_categorizes_all_tool_categories():
     report = calculate_planning_budget(
         "Marrakech",

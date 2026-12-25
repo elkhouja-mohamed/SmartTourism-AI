@@ -103,7 +103,7 @@ def _format_price(place: dict[str, Any]) -> str | None:
 def _price_status(place: dict[str, Any]) -> str:
     """Décrit le niveau de preuve du tarif sans transformer une absence en prix."""
     if place.get("price") in (None, ""):
-        return "Tarif indisponible"
+        return "Prix non communiqué par la source"
     reliability = str(place.get("price_reliability") or "").lower()
     if reliability in {"official", "official_website"}:
         return "Tarif confirmé par une source officielle"
@@ -135,9 +135,9 @@ def _price_badge_html(place: dict[str, Any]) -> str:
     status_label = {
         "confirmed": "Confirmé",
         "estimated": "Estimé",
-        "unavailable": "Indisponible",
+        "unavailable": "Non communiqué",
     }[status]
-    amount = _format_price(place) or "Prix indisponible"
+    amount = _format_price(place) or "Non communiqué par la source"
     return (
         f'<div class="itinerary-price-row itinerary-price-{status}" '
         f'title="{escape(_price_status(place), quote=True)}">'

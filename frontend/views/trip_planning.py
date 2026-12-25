@@ -444,7 +444,7 @@ def _render_planning_form() -> tuple[
             help="Utilisé pour rechercher les tarifs d’hébergement adaptés.",
         )
         currency = row_1[3].selectbox(
-            "Devise",
+            "Monnaie",
             options=CURRENCIES,
             index=CURRENCIES.index(saved_currency)
             if saved_currency in CURRENCIES

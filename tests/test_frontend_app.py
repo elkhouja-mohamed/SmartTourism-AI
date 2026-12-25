@@ -708,6 +708,63 @@ def test_planning_page_submits_form_and_renders_itinerary_and_budget():
         )
 
 
+def test_planning_form_uses_monnaie_label():
+    with (
+        patch("frontend.api_client.me", return_value=USER),
+        patch(
+            "frontend.api_client.get_latest_plan",
+            return_value={"found": False},
+        ),
+    ):
+        at = _run_app_with_nav("planning")
+
+    assert not at.exception
+    assert any(field.label == "Monnaie" for field in at.selectbox)
+
+
+def test_budget_summary_displays_pedagogical_total_and_remaining_separately():
+    at = AppTest.from_string(
+        """
+from frontend.components.budget_view import render_budget_summary
+
+render_budget_summary({
+    "status": "ok",
+    "currency": "MAD",
+    "known_total": 0.0,
+    "estimated_total": 0.0,
+    "estimated_price_items": [],
+    "budget": 2000.0,
+    "budget_status": "unverified",
+    "known_items": [{"name": "Marche", "price": 0, "status": "confirmed"}],
+    "missing_price_items": ["Restaurant"],
+    "unknown_expenses": ["Restaurant"],
+    "breakdown": {"lodging": 0, "food": 0, "activities": 0, "transport": 0, "other": 0},
+    "pedagogical_breakdown": {"lodging": 0, "food": 480, "activities": 0, "transport": 0, "other": 0},
+    "breakdown_missing": {"lodging": 0, "food": 1, "activities": 0, "transport": 0, "other": 0},
+    "pedagogical_estimate": {
+        "currency": "MAD",
+        "total": 480,
+        "assumed_total": 480,
+        "complete": True,
+        "remaining": 1520,
+        "items": [
+            {"category": "food", "unit_rate_mad": 80, "quantity": 6, "amount": 480, "currency": "MAD"}
+        ],
+        "assumptions": ["80 MAD par voyageur et restaurant planifié."],
+        "note": "Hypothèse pédagogique non sourcée.",
+    },
+})
+"""
+    ).run()
+
+    assert not at.exception
+    metrics = {metric.label: metric.value for metric in at.metric}
+    assert metrics["Total des coûts connus"] == "0 MAD"
+    assert metrics["Dont estimations sourcées"] == "Aucune"
+    assert metrics["Budget restant approximatif"] == "≈ 1 520 MAD"
+    assert any("Total approximatif" in item.value for item in at.info)
+
+
 def test_budget_nav_tab_removed_and_legacy_budget_nav_redirects_to_planning():
     with (
         patch("frontend.api_client.me", return_value=USER),

@@ -119,7 +119,7 @@ def _place_price_label(place: dict[str, Any]) -> tuple[str, str]:
     """Retourne un prix et un statut d'affichage sans estimer de valeur."""
     price = place.get("price")
     if price in (None, ""):
-        return "Tarif indisponible", "unavailable"
+        return "Prix non communiqué par la source", "unavailable"
     value = str(price).strip()
     currency = str(place.get("price_currency") or "").strip()
     if currency and currency.lower() not in value.lower():

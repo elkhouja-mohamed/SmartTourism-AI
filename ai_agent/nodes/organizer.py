@@ -378,10 +378,13 @@ def _calculate_budget(
     budget: float | None,
     currency: str,
     items: list[dict[str, Any]],
+    *,
+    adults: int = 1,
 ) -> dict[str, Any]:
     return calculate_planning_budget(
         destination,
         days=days,
+        adults=adults,
         budget=budget,
         currency=currency,
         items=items,
@@ -426,12 +429,17 @@ def _finalize_plan_budget(
 ]:
     """Calcule le budget, valide et applique l'optimisation automatique."""
     candidate_map = candidates or optimization_candidates(tool_results)
+    try:
+        adults = int(program.get("adults") or 1)
+    except (TypeError, ValueError):
+        adults = 1
     report = _calculate_budget(
         destination,
         days,
         budget,
         currency,
         program_items(program),
+        adults=adults,
     )
     if not auto_optimize:
         validation = validate_budget_report(report)
@@ -483,6 +491,7 @@ def _finalize_plan_budget(
             budget,
             currency,
             program_items(program),
+            adults=adults,
         )
         iterations += 1
         if iterations >= max_iterations:

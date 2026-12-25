@@ -15,14 +15,20 @@ import json
 import re
 import threading
 import time
+import unicodedata
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 from loguru import logger
+from sqlalchemy.exc import SQLAlchemyError
 
 from backend.core.config import get_settings
+from backend.database.search_cache import (
+    load_tavily_search_cache,
+    save_tavily_search_cache,
+)
 from tools.normalization import normalize_name_key
 from tools.tariffs import is_safe_public_url
 
@@ -124,6 +130,49 @@ def reset_tavily_cache() -> None:
         _CACHE.clear()
 
 
+def _load_persistent_cache(cache_key: str, ttl: int) -> dict[str, Any] | None:
+    try:
+        return load_tavily_search_cache(cache_key, max_age_seconds=ttl)
+    except SQLAlchemyError as exc:
+        logger.warning(
+            "Cache PostgreSQL Tavily indisponible en lecture: {}",
+            type(exc).__name__,
+        )
+        return None
+
+
+def _save_persistent_cache(
+    cache_key: str,
+    payload: dict[str, Any],
+    ttl: int,
+) -> None:
+    try:
+        cache_payload = {
+            key: value for key, value in payload.items() if key != "query"
+        }
+        save_tavily_search_cache(
+            cache_key,
+            cache_payload,
+            max_age_seconds=ttl,
+        )
+    except SQLAlchemyError as exc:
+        logger.warning(
+            "Cache PostgreSQL Tavily indisponible en écriture: {}",
+            type(exc).__name__,
+        )
+
+
+def _remember_result(cache_key: str, payload: dict[str, Any], ttl: int) -> None:
+    with _CACHE_LOCK:
+        if cache_key not in _CACHE and len(_CACHE) >= _CACHE_LIMIT:
+            oldest = min(_CACHE, key=lambda key: _CACHE[key][0])
+            _CACHE.pop(oldest, None)
+        _CACHE[cache_key] = (
+            time.monotonic() + ttl,
+            json.loads(json.dumps(payload, ensure_ascii=False)),
+        )
+
+
 def _canonical_url(value: Any) -> str:
     if not isinstance(value, str) or not value.strip():
         return ""
@@ -177,26 +226,31 @@ def _deduplicate_results(results: Any) -> list[dict[str, Any]]:
 
 
 def search_web(query: str, *, max_results: int | None = None) -> dict[str, Any]:
-    """Appelle Tavily avec cache TTL; retourne un état explicite sans clé."""
+    """Consulte PostgreSQL puis les caches mémoire avant d'appeler Tavily."""
     settings = get_settings()
     cleaned = re.sub(r"\s+", " ", str(query or "")).strip()
     if not cleaned:
         return {"status": "error", "results": [], "errors": ["Requête Tavily vide."]}
-    if not settings.tavily_enabled or not settings.tavily_api_key.strip():
-        return {
-            "status": "disabled",
-            "query": cleaned,
-            "results": [],
-            "errors": ["Tavily désactivé ou clé TAVILY_API_KEY absente."],
-        }
 
-    result_limit = max(1, min(int(max_results or settings.tavily_max_results), 20))
+    result_limit = max(
+        1,
+        min(int(max_results or getattr(settings, "tavily_max_results", 8)), 20),
+    )
+    search_depth = getattr(settings, "tavily_search_depth", "basic")
     cache_key = hashlib.sha256(
         json.dumps(
-            [cleaned, result_limit, settings.tavily_search_depth],
+            [cleaned, result_limit, search_depth],
             ensure_ascii=False,
         ).encode("utf-8")
     ).hexdigest()
+    ttl = max(0, int(getattr(settings, "tavily_cache_ttl_seconds", 0)))
+
+    if ttl:
+        cached = _load_persistent_cache(cache_key, ttl)
+        if cached is not None:
+            cached["query"] = cleaned
+            return json.loads(json.dumps(cached, ensure_ascii=False))
+
     now = time.monotonic()
     with _CACHE_LOCK:
         cached = _CACHE.get(cache_key)
@@ -204,6 +258,14 @@ def search_web(query: str, *, max_results: int | None = None) -> dict[str, Any]:
             return json.loads(json.dumps(cached[1], ensure_ascii=False))
         if cached:
             _CACHE.pop(cache_key, None)
+
+    if not settings.tavily_enabled or not settings.tavily_api_key.strip():
+        return {
+            "status": "disabled",
+            "query": cleaned,
+            "results": [],
+            "errors": ["Tavily désactivé ou clé TAVILY_API_KEY absente."],
+        }
 
     try:
         response = httpx.post(
@@ -215,7 +277,7 @@ def search_web(query: str, *, max_results: int | None = None) -> dict[str, Any]:
             json={
                 "query": cleaned,
                 "topic": "general",
-                "search_depth": settings.tavily_search_depth,
+                "search_depth": search_depth,
                 "max_results": result_limit,
                 "chunks_per_source": 3,
                 "include_answer": False,
@@ -245,16 +307,12 @@ def search_web(query: str, *, max_results: int | None = None) -> dict[str, Any]:
             "errors": ["Recherche Web Tavily temporairement indisponible."],
         }
 
-    ttl = max(0, int(settings.tavily_cache_ttl_seconds))
     if ttl:
         # Le cache conserve une copie isolée : les enrichissements ajoutés
         # par les appelants ne doivent pas contaminer les réponses suivantes.
         cached_copy = json.loads(json.dumps(result, ensure_ascii=False))
-        with _CACHE_LOCK:
-            if len(_CACHE) >= _CACHE_LIMIT:
-                oldest = min(_CACHE, key=lambda key: _CACHE[key][0])
-                _CACHE.pop(oldest, None)
-            _CACHE[cache_key] = (time.monotonic() + ttl, cached_copy)
+        _remember_result(cache_key, cached_copy, ttl)
+        _save_persistent_cache(cache_key, cached_copy, ttl)
     return result
 
 
@@ -421,13 +479,30 @@ def _price_candidates(result: dict[str, Any], category: str) -> list[dict[str, A
 
 
 def _match_place_name(place: dict[str, Any], result: dict[str, Any]) -> bool:
-    name = normalize_name_key(str(place.get("name") or ""))
-    if len(name) < 4:
+    def match_key(value: Any) -> str:
+        normalized = unicodedata.normalize("NFKD", str(value or ""))
+        without_marks = "".join(
+            character
+            for character in normalized
+            if not unicodedata.combining(character)
+        )
+        return re.sub(r"\s+", " ", re.sub(r"[^\w]+", " ", without_marks.casefold())).strip()
+
+    name = match_key(place.get("name"))
+    if not name:
         return False
-    text = normalize_name_key(
+    text = match_key(
         " ".join(str(result.get(key) or "") for key in ("title", "content", "url"))
     )
-    return _contains_phrase(name, text)
+    if _contains_phrase(name, text):
+        return True
+
+    # Pages often omit filler words from a venue name; require every distinctive
+    # name token so a partial/common-word match cannot attach another venue's price.
+    distinctive_tokens = [token for token in name.split() if len(token) >= 4]
+    return len(distinctive_tokens) >= 2 and all(
+        _contains_phrase(token, text) for token in distinctive_tokens
+    )
 
 
 def _match_transport_route(route: str, result: dict[str, Any]) -> bool:

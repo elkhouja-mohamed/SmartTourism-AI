@@ -382,13 +382,30 @@ def test_graph_accommodations_without_destination_asks_for_clarification():
     assert state["places"] == []
 
 
-def test_graph_budget_reports_unavailable_prices_without_inventing_estimates(fake_tool_data):
+def test_graph_budget_separates_pedagogical_estimate_from_missing_source_prices(
+    fake_tool_data,
+    monkeypatch,
+):
+    from planner import budget as planning_budget
+
+    monkeypatch.setattr(
+        planning_budget,
+        "convert_to_mad",
+        lambda amount, currency: {
+            "amount": amount * 10,
+            "source_name": "Exchange source",
+            "source_url": "https://rates.example/latest",
+        },
+    )
     state = run_agent(
         "Combien coûte un voyage de 2 jours à Marrakech avec 300 € ?",
         use_llm=False,
     )
     assert state["intent"] == Intent.BUDGET
-    assert "Estimation totale indisponible" in state["response"]
+    assert "Estimation pédagogique non sourcée" in state["response"]
+    assert "Estimation totale indisponible" not in state["response"]
+    assert state["budget_report"]["estimated_price_items"] == []
+    assert state["budget_report"]["pedagogical_estimate"]["complete"] is True
     assert "300 EUR" in state["response"]
 
 

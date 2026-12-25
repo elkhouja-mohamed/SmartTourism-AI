@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
 from ai_agent.state import Intent
+from ai_agent.intent import extract_entities_from_rules
 from backend.api import routes_planning
 from backend.core.errors import INTERNAL_ERROR_DETAIL
 from backend.database.models import (
@@ -20,6 +21,7 @@ from backend.database.session import (
     session_scope,
 )
 from backend.main import app
+from backend.schemas.planning import TripPlanRequest
 
 PLACE = {
     "name": "Jardin Majorelle",
@@ -144,6 +146,22 @@ def _fake_state(query: str) -> dict:
         "modification_result": None,
         "tool_results": [{"tool": "search_tourist_places", "status": "ok"}],
     }
+
+
+def test_planning_query_preserves_selected_currency():
+    query = routes_planning._planning_query(
+        TripPlanRequest(
+            destination="Paris",
+            days=3,
+            budget=1500,
+            currency="EUR",
+        )
+    )
+
+    entities = extract_entities_from_rules(query)
+
+    assert entities.currency == "EUR"
+    assert entities.budget == 1500
 
 
 def test_planning_routes_require_authentication(planning_env):

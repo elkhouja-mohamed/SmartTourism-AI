@@ -107,7 +107,7 @@ def render_budget_page(
             key="budget_enabled",
         )
         currency = columns[4].selectbox(
-            "Devise",
+            "Monnaie",
             options=CURRENCIES,
             key="budget_currency",
         )

@@ -1,9 +1,12 @@
 """Tests de la couche base de données locale (SQLite en mémoire)."""
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 from sqlalchemy.engine import make_url
 
 from backend.core.config import Settings
+from backend.database.models import TavilySearchCacheRecord
 from backend.database.repository import (
     count_places,
     list_places,
@@ -16,6 +19,10 @@ from backend.database.session import (
     create_engine_for_url,
     init_db,
     session_scope,
+)
+from backend.database.search_cache import (
+    load_tavily_search_cache,
+    save_tavily_search_cache,
 )
 from tools.models import Place
 
@@ -205,3 +212,44 @@ def test_place_from_record_round_trip(session_factory):
         assert place.city == "Marrakech"
         assert place.osm_type == "node"
         assert place.osm_id == 99
+
+
+def test_tavily_cache_persists_results_and_expires(session_factory):
+    payload = {
+        "status": "ok",
+        "results": [
+            {
+                "title": "Tarifs",
+                "url": "https://example.test/tarifs",
+                "content": "Billet 80 MAD.",
+            }
+        ],
+    }
+
+    save_tavily_search_cache(
+        "a" * 64,
+        payload,
+        max_age_seconds=60,
+        session_factory=session_factory,
+    )
+
+    cached = load_tavily_search_cache(
+        "a" * 64,
+        max_age_seconds=60,
+        session_factory=session_factory,
+    )
+    assert cached == payload
+
+    with session_scope(session_factory) as session:
+        record = session.get(TavilySearchCacheRecord, "a" * 64)
+        assert record is not None
+        record.cached_at = datetime.now(UTC).replace(tzinfo=None) - timedelta(
+            seconds=120
+        )
+
+    expired = load_tavily_search_cache(
+        "a" * 64,
+        max_age_seconds=60,
+        session_factory=session_factory,
+    )
+    assert expired is None

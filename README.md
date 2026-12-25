@@ -165,6 +165,13 @@ reconnexion.
 - `calculate_trip_budget` distingue les prix explicites (`known_total`), les éléments sans
   prix (`missing_price_items`) et l'estimation indicative séparée
   (`indicative_estimate`, `indicative_status`).
+- La planification ajoute une estimation pédagogique séparée pour les postes sans prix :
+  hébergement 500 MAD/chambre/nuit (2 voyageurs/chambre), restauration 80 MAD/voyageur/
+  jour pour un repas, activité 100 MAD/voyageur/visite et transport 25 MAD/voyageur/trajet.
+  Elle utilise la durée et le nombre de voyageurs, reste marquée non sourcée et ne change
+  jamais le total strict, les estimations Tavily ni le statut de validation. Le solde
+  approximatif n'est affiché que si tous les postes manquants sont couverts par ces hypothèses.
+  Une autre monnaie nécessite un taux de conversion disponible.
 - Chaque prix peut porter sa provenance : `price_source`, `price_source_name`,
   `price_source_url`, `price_retrieved_at`, `price_reliability` (`official`,
   `official_website`, `open_data`, `declared`, `unverified`, `free_mode`).
@@ -475,7 +482,7 @@ d'environnement ont priorité). Les valeurs par défaut de `Settings` sont indiq
 | `TAVILY_API_KEY` | vide | Clé Tavily Search facultative; sans clé, les recherches OSM continuent seules |
 | `TAVILY_ENABLED` | `true` | Active l'enrichissement Web Tavily lorsqu'une clé est configurée |
 | `TAVILY_TIMEOUT_SECONDS` | `12.0` | Timeout des recherches Tavily |
-| `TAVILY_CACHE_TTL_SECONDS` | `21600` | Cache mémoire des requêtes Tavily (6 h) |
+| `TAVILY_CACHE_TTL_SECONDS` | `21600` | Durée du cache PostgreSQL et mémoire Tavily (6 h) |
 | `TAVILY_MAX_RESULTS` | `8` | Nombre maximal de sources retournées par recherche |
 | `TAVILY_SEARCH_DEPTH` | `basic` | Profondeur Tavily (`basic` ou `advanced`) |
 | `AUTH_SESSION_DURATION_HOURS` | `24` | Durée de vie d'une session |
@@ -527,7 +534,13 @@ d'environnement ont priorité). Les valeurs par défaut de `Settings` sont indiq
   concordantes restent des estimations `cross_checked`, jamais des prix
   confirmés. Les sources contradictoires n'alimentent pas le calcul du budget.
   Les prix issus de flux/connecteurs officiels validés gardent leur statut
-  distinct. Le cache Tavily est en mémoire, par requête et à durée configurable.
+  distinct. Les réponses Tavily sont d'abord recherchées dans la table
+  PostgreSQL `tavily_search_cache`, puis en mémoire. La clé est une empreinte
+  SHA-256 de la requête, de la limite et de la profondeur; le texte de la
+  requête n'est pas conservé dans le contenu du cache. Celui-ci garde le statut,
+  l'horodatage, les résultats (titre, URL, extrait, score et date de publication)
+  et les erreurs. Il expire selon `TAVILY_CACHE_TTL_SECONDS` et évite les appels
+  répétés après un redémarrage. Les erreurs Tavily ne sont pas mises en cache.
 
 - **Hébergement** : les flux tarifaires configurés et les sites officiels sont
   prioritaires. Avec `AMADEUS_API_KEY` et `AMADEUS_API_SECRET`, une offre

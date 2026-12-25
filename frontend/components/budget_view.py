@@ -75,8 +75,23 @@ def render_budget_summary(
         if isinstance(estimate, dict) and estimate.get("total") is not None
         else estimated_total if estimated_items else None
     )
+    pedagogical = report.get("pedagogical_estimate") or {}
+    pedagogical_total = (
+        _number(pedagogical.get("total"))
+        if isinstance(pedagogical, dict)
+        else None
+    )
+    pedagogical_remaining = (
+        _number(pedagogical.get("remaining"))
+        if isinstance(pedagogical, dict)
+        else None
+    )
+    pedagogical_complete = bool(
+        isinstance(pedagogical, dict) and pedagogical.get("complete")
+    )
     budget = _number(report.get("budget"))
     breakdown = report.get("breakdown") or {}
+    pedagogical_breakdown = report.get("pedagogical_breakdown") or {}
     unknown = report.get("unknown_expenses") or report.get("missing_price_items") or []
     daily = _number(report.get("daily_estimate"))
 
@@ -86,6 +101,13 @@ def render_budget_summary(
         if budget is not None and reference_total is not None and not unknown
         else None
     )
+    remaining_label = "Budget restant"
+    remaining_value = remaining
+    remaining_is_estimate = report.get("remaining_status") == "estimated"
+    if remaining_value is None and pedagogical_remaining is not None:
+        remaining_label = "Budget restant approximatif"
+        remaining_value = pedagogical_remaining
+        remaining_is_estimate = True
 
     col_total, col_estimate, col_budget, col_remaining = st.columns(4)
     col_total.metric(
@@ -101,20 +123,33 @@ def render_budget_summary(
         _format_amount(budget, currency) if budget is not None else "Non précisé",
     )
     col_remaining.metric(
-        "Budget restant",
+        remaining_label,
         (
-            _format_amount(remaining, currency)
-            + (" (estimé)" if report.get("remaining_status") == "estimated" else "")
-            if remaining is not None
+            ("≈ " if remaining_is_estimate else "")
+            + _format_amount(remaining_value, currency)
+            if remaining_value is not None
             else "Indisponible"
         ),
         delta=(
-            f"{remaining:+,.0f} {currency}".replace(",", " ")
-            if remaining is not None
+            f"{remaining_value:+,.0f} {currency}".replace(",", " ")
+            if remaining_value is not None
             else None
         ),
-        delta_color="normal" if (remaining or 0) >= 0 else "inverse",
+        delta_color="normal" if (remaining_value or 0) >= 0 else "inverse",
     )
+
+    if isinstance(pedagogical, dict) and pedagogical_total is not None:
+        estimate_label = (
+            "complète selon les hypothèses pédagogiques"
+            if pedagogical_complete
+            else "partielle selon les hypothèses pédagogiques"
+        )
+        st.info(
+            f"Total approximatif : ≈ {_format_amount(pedagogical_total, currency)} "
+            f"({estimate_label}). Cette estimation n'est pas un tarif sourcé."
+        )
+    elif report.get("pedagogical_estimate_error"):
+        st.warning(str(report["pedagogical_estimate_error"]))
 
     status = report.get("budget_status")
     indicative_status = report.get("indicative_status")
@@ -139,19 +174,41 @@ def render_budget_summary(
             f"Le budget de {_format_amount(budget, currency)} couvre "
             "l'estimation indicative. Certains prix restent à confirmer."
         )
+    elif (
+        budget is not None
+        and pedagogical_remaining is not None
+        and pedagogical_remaining < 0
+    ):
+        st.warning(
+            "L'estimation pédagogique dépasse le budget; les montants restent "
+            "approximatifs et ne confirment pas les tarifs réels."
+        )
+    elif budget is not None and pedagogical_remaining is not None:
+        st.info(
+            "L'estimation pédagogique est sous le budget, mais les tarifs "
+            "restent à vérifier auprès des fournisseurs."
+        )
     elif budget is not None and (unknown or known_total is None):
         st.warning(
             "Le budget ne peut pas être confirmé : certains tarifs sont "
             "indisponibles. Le solde restant n'est donc pas calculé."
         )
 
-    if budget is not None and reference_total is not None and not unknown and budget > 0:
-        ratio = max(0.0, min(1.0, reference_total / budget))
+    progress_total = (
+        pedagogical_total if pedagogical_total is not None else reference_total
+    )
+    if budget is not None and progress_total is not None and budget > 0:
+        ratio = max(0.0, min(1.0, progress_total / budget))
+        if pedagogical_total is not None:
+            estimate_extent = "approximative" if pedagogical_complete else "partielle"
+            progress_label = f"Utilisation {estimate_extent} du budget"
+        else:
+            progress_label = "Utilisation du budget"
         st.progress(
             ratio,
             text=(
-                f"Utilisation du budget : {ratio:.0%} "
-                f"({_format_amount(reference_total, currency)} / "
+                f"{progress_label} : {ratio:.0%} "
+                f"({_format_amount(progress_total, currency)} / "
                 f"{_format_amount(budget, currency)})"
             ),
         )
@@ -162,8 +219,19 @@ def render_budget_summary(
             category: max(0.0, _number(breakdown.get(category)) or 0.0)
             for category in BREAKDOWN_LABELS
         }
-        total_breakdown = sum(values.values())
-        shares = _percentage_shares(values, total_breakdown)
+        estimated_values = {
+            category: max(
+                0.0,
+                _number(pedagogical_breakdown.get(category)) or 0.0,
+            )
+            for category in BREAKDOWN_LABELS
+        }
+        displayed_values = {
+            category: values[category] + estimated_values[category]
+            for category in BREAKDOWN_LABELS
+        }
+        total_breakdown = sum(displayed_values.values())
+        shares = _percentage_shares(displayed_values, total_breakdown)
         missing_by_category = report.get("breakdown_missing") or {}
         if total_breakdown <= 0:
             st.caption(
@@ -171,19 +239,23 @@ def render_budget_summary(
             "sans prix sont indiquées comme indisponibles."
             )
         for category, (label, color) in BREAKDOWN_LABELS.items():
-            value = values[category]
+            source_value = values[category]
+            pedagogical_value = estimated_values[category]
             share_pct = shares[category]
-            display_value = (
-                "Indisponible"
-                if (
-                    value == 0
-                    and (
-                        int(missing_by_category.get(category) or 0) > 0
-                        or (unknown and not missing_by_category)
-                    )
+            if pedagogical_value > 0 and source_value > 0:
+                display_value = (
+                    f"{_format_amount(source_value, currency)} + "
+                    f"≈ {_format_amount(pedagogical_value, currency)}"
                 )
-                else _format_amount(value, currency)
-            )
+            elif pedagogical_value > 0:
+                display_value = f"≈ {_format_amount(pedagogical_value, currency)}"
+            elif source_value > 0 or not (
+                int(missing_by_category.get(category) or 0) > 0
+                or (unknown and not missing_by_category)
+            ):
+                display_value = _format_amount(source_value, currency)
+            else:
+                display_value = "Indisponible"
             st.markdown(
                 f"""
                 <div style="margin-bottom:0.55rem">
@@ -227,6 +299,11 @@ def render_budget_summary(
         details.append(
             f"{len(unknown)} élément(s) sans prix explicite dans la source."
         )
+    if isinstance(pedagogical, dict) and pedagogical.get("assumed_total"):
+        details.append(
+            "Une estimation pédagogique non sourcée est utilisée pour les "
+            "postes manquants."
+        )
     if details:
         st.caption(" · ".join(details))
 
@@ -234,6 +311,41 @@ def render_budget_summary(
         return
 
     with st.expander("Détail du rapport budgétaire", key=detail_key):
+        pedagogical_items = (
+            pedagogical.get("items") if isinstance(pedagogical, dict) else None
+        )
+        if pedagogical_items:
+            st.markdown("**Hypothèses pédagogiques (non sourcées)**")
+            for item in pedagogical_items:
+                category = BREAKDOWN_LABELS.get(
+                    item.get("category"),
+                    (str(item.get("category") or "Autres dépenses"), ""),
+                )[0]
+                rate = _number(item.get("unit_rate_mad"))
+                quantity = _number(item.get("quantity"))
+                amount = _number(item.get("amount"))
+                if amount is None or rate is None or quantity is None:
+                    continue
+                line = (
+                    f"- {category} : {_format_amount(amount, currency)} "
+                    f"(base {_format_amount(rate, 'MAD')} × "
+                    f"{quantity:g} unité(s))"
+                )
+                st.markdown(line)
+            for assumption in pedagogical.get("assumptions") or []:
+                st.caption(str(assumption))
+            st.caption(
+                str(
+                    pedagogical.get("note")
+                    or "Hypothèses pédagogiques, non vérifiées auprès des fournisseurs."
+                )
+            )
+            if pedagogical.get("exchange_source_url"):
+                st.markdown(
+                    f"Taux de conversion : "
+                    f"[{pedagogical.get('exchange_source_name') or 'source'}]"
+                    f"({pedagogical['exchange_source_url']})"
+                )
         known_items = report.get("known_items") or []
         if known_items:
             st.markdown("**Prix explicitement trouvés**")

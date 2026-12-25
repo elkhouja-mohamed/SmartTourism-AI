@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 from tools import tavily_search
 from tools.budget import calculate_trip_budget
+from tools.tavily_search import _save_persistent_cache as save_persistent_cache
 
 
 def test_query_is_dynamic_for_preferences_dates_and_currency():
@@ -25,6 +26,7 @@ def test_query_is_dynamic_for_preferences_dates_and_currency():
 
 def test_search_web_uses_bearer_api_and_caches_results(monkeypatch):
     tavily_search.reset_tavily_cache()
+    persisted = []
     monkeypatch.setattr(
         tavily_search,
         "get_settings",
@@ -36,6 +38,16 @@ def test_search_web_uses_bearer_api_and_caches_results(monkeypatch):
             tavily_timeout_seconds=2,
             tavily_cache_ttl_seconds=60,
         ),
+    )
+    monkeypatch.setattr(
+        tavily_search,
+        "save_tavily_search_cache",
+        lambda cache_key, payload, max_age_seconds: persisted.append(payload),
+    )
+    monkeypatch.setattr(
+        tavily_search,
+        "_save_persistent_cache",
+        save_persistent_cache,
     )
     calls = []
 
@@ -75,7 +87,50 @@ def test_search_web_uses_bearer_api_and_caches_results(monkeypatch):
     assert len(calls) == 1
     assert calls[0][1]["headers"]["Authorization"] == "Bearer test-secret"
     assert calls[0][1]["json"]["include_answer"] is False
+    assert persisted
+    assert "query" not in persisted[0]
     tavily_search.reset_tavily_cache()
+
+
+def test_search_web_uses_persistent_cache_before_tavily_api(monkeypatch):
+    cached = {
+        "status": "ok",
+        "query": "billets musée Rabat",
+        "retrieved_at": "2026-12-25T12:00:00+00:00",
+        "results": [
+            {
+                "title": "Tarifs du musée",
+                "url": "https://museum.example/tickets",
+                "content": "Billet 80 MAD.",
+            }
+        ],
+        "errors": [],
+    }
+    monkeypatch.setattr(
+        tavily_search,
+        "get_settings",
+        lambda: SimpleNamespace(
+            tavily_enabled=False,
+            tavily_api_key="",
+            tavily_cache_ttl_seconds=60,
+        ),
+    )
+    monkeypatch.setattr(
+        tavily_search,
+        "_load_persistent_cache",
+        lambda cache_key, ttl: cached,
+    )
+    monkeypatch.setattr(
+        tavily_search.httpx,
+        "post",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("Tavily must not be called on a PostgreSQL cache hit")
+        ),
+    )
+
+    result = tavily_search.search_web("billets musée Rabat")
+
+    assert result == cached
 
 
 def test_tavily_price_is_attached_only_to_exact_place_and_stays_unverified(monkeypatch):
@@ -116,6 +171,41 @@ def test_tavily_price_is_attached_only_to_exact_place_and_stays_unverified(monke
     assert places[0]["price_reliability"] == "unverified"
     assert places[0]["price_validation_status"] == "single_source_unverified"
     assert places[0]["price_source_url"] == "https://museum.example/tickets"
+    assert places[1].get("price") is None
+
+
+def test_price_matches_name_when_source_omits_filler_word_without_matching_similar_place(
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        tavily_search,
+        "search_web",
+        lambda query, **kwargs: {
+            "status": "ok",
+            "retrieved_at": "2026-12-25T12:00:00+00:00",
+            "results": [
+                {
+                    "title": "Billets Jardin Majorelle",
+                    "url": "https://majorelle.example/tickets",
+                    "content": "Prix d'entrée : 80 MAD par visiteur.",
+                }
+            ],
+        },
+    )
+    places = [
+        {"name": "Jardin de Majorelle"},
+        {"name": "Jardin d'Essai"},
+    ]
+
+    tavily_search.enrich_places_with_tavily(
+        places,
+        category="tourism",
+        destination="Marrakech",
+        currency="MAD",
+    )
+
+    assert places[0]["price"] == "80 MAD"
+    assert places[0]["price_source_url"] == "https://majorelle.example/tickets"
     assert places[1].get("price") is None
 
 

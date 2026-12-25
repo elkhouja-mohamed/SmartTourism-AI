@@ -73,12 +73,22 @@ def fake_tools(monkeypatch):
     return catalog
 
 @pytest.fixture(autouse=True)
-def _reset_shared_caches():
+def _reset_shared_caches(monkeypatch):
     """Isole chaque test des caches mémoire partagés entre appels."""
     from backend.core.config import get_settings
     from backend.core.rate_limit import reset_rate_limiter
     from tools import geocoding, overpass, routing, tariffs, tavily_search
 
+    monkeypatch.setattr(
+        tavily_search,
+        "_load_persistent_cache",
+        lambda cache_key, ttl: None,
+    )
+    monkeypatch.setattr(
+        tavily_search,
+        "_save_persistent_cache",
+        lambda cache_key, payload, ttl: None,
+    )
     geocoding.clear_geocode_cache()
     overpass.reset_overpass_state()
     routing.reset_routing_state()
@@ -86,6 +96,14 @@ def _reset_shared_caches():
     tavily_search.reset_tavily_cache()
     reset_rate_limiter()
     get_settings.cache_clear()
+    offline_settings = get_settings().model_copy(
+        update={"tavily_api_key": ""}
+    )
+    monkeypatch.setattr(
+        tavily_search,
+        "get_settings",
+        lambda: offline_settings,
+    )
     yield
     geocoding.clear_geocode_cache()
     overpass.reset_overpass_state()
