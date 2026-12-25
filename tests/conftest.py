@@ -77,12 +77,13 @@ def _reset_shared_caches():
     """Isole chaque test des caches mémoire partagés entre appels."""
     from backend.core.config import get_settings
     from backend.core.rate_limit import reset_rate_limiter
-    from tools import geocoding, overpass, routing, tariffs
+    from tools import geocoding, overpass, routing, tariffs, tavily_search
 
     geocoding.clear_geocode_cache()
     overpass.reset_overpass_state()
     routing.reset_routing_state()
     tariffs.reset_tariff_state()
+    tavily_search.reset_tavily_cache()
     reset_rate_limiter()
     get_settings.cache_clear()
     yield
@@ -90,6 +91,7 @@ def _reset_shared_caches():
     overpass.reset_overpass_state()
     routing.reset_routing_state()
     tariffs.reset_tariff_state()
+    tavily_search.reset_tavily_cache()
     reset_rate_limiter()
     get_settings.cache_clear()
 

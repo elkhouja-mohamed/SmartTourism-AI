@@ -1068,7 +1068,11 @@ def resolve_transport_cost(
                 continue
             amount = amount * float(distance_km)
         elif unit == "per_person":
-            amount = amount * 1.0
+            try:
+                traveler_count = max(1, int(adults or 1))
+            except (TypeError, ValueError):
+                traveler_count = 1
+            amount = amount * traveler_count
         if amount < 0:
             continue
         return {

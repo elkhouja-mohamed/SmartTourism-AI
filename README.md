@@ -472,6 +472,12 @@ d'environnement ont priorité). Les valeurs par défaut de `Settings` sont indiq
 | `GEMINI_API_KEY` | vide | Clé API Google Gemini (obligatoire pour l'agent LLM) |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Modèle Gemini utilisé |
 | `GEMINI_TEMPERATURE` | `0.2` | Température de génération |
+| `TAVILY_API_KEY` | vide | Clé Tavily Search facultative; sans clé, les recherches OSM continuent seules |
+| `TAVILY_ENABLED` | `true` | Active l'enrichissement Web Tavily lorsqu'une clé est configurée |
+| `TAVILY_TIMEOUT_SECONDS` | `12.0` | Timeout des recherches Tavily |
+| `TAVILY_CACHE_TTL_SECONDS` | `21600` | Cache mémoire des requêtes Tavily (6 h) |
+| `TAVILY_MAX_RESULTS` | `8` | Nombre maximal de sources retournées par recherche |
+| `TAVILY_SEARCH_DEPTH` | `basic` | Profondeur Tavily (`basic` ou `advanced`) |
 | `AUTH_SESSION_DURATION_HOURS` | `24` | Durée de vie d'une session |
 | `AUTH_COOKIE_NAME` | `smart_tourism_session` | Nom du cookie de session |
 | `AUTH_COOKIE_SECURE` | `false` | Force `Secure` (forcé de toute façon en production) |
@@ -511,6 +517,17 @@ d'environnement ont priorité). Les valeurs par défaut de `Settings` sont indiq
 | `PYTHON` | `.venv/bin/python` ou `python3` | **scripts/check.sh** : interpréteur à utiliser |
 
 ### Connecteurs réels et ordre de repli
+
+- **Recherche Web Tavily** : les recherches OSM conservent les coordonnées et
+  identifiants géographiques. Tavily complète les catégories avec des extraits
+  tarifaires récents, des URL et l'horodatage de récupération. Les résultats
+  sont dédupliqués et un prix n'est associé à un lieu que si le nom exact est
+  retrouvé dans la source et qu'un montant, une devise et un contexte tarifaire
+  sont explicites. Les tarifs à source unique restent `unverified`; des sources
+  concordantes restent des estimations `cross_checked`, jamais des prix
+  confirmés. Les sources contradictoires n'alimentent pas le calcul du budget.
+  Les prix issus de flux/connecteurs officiels validés gardent leur statut
+  distinct. Le cache Tavily est en mémoire, par requête et à durée configurable.
 
 - **Hébergement** : les flux tarifaires configurés et les sites officiels sont
   prioritaires. Avec `AMADEUS_API_KEY` et `AMADEUS_API_SECRET`, une offre

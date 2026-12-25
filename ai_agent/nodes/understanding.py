@@ -35,6 +35,72 @@ def _previous_entities(state: AgentState) -> QueryEntities:
         return QueryEntities()
 
 
+def _is_question_about_current_plan(query: str) -> bool:
+    """Reconnaît une question/référence au plan, pas une nouvelle planification."""
+    normalized = normalize_name_key(query)
+    plan_reference = any(
+        marker in normalized
+        for marker in (
+            "programme",
+            "itineraire",
+            "jour",
+            "day",
+            "sejour",
+            "dans mon plan",
+            "in my plan",
+        )
+    )
+    if not plan_reference:
+        return False
+
+    # Une demande explicite de création doit continuer par le parcours normal.
+    creation_request = any(
+        marker in normalized
+        for marker in (
+            "planifie",
+            "planifier",
+            "organise",
+            "organiser",
+            "cree un programme",
+            "construis un itineraire",
+            "build an itinerary",
+            "plan a trip",
+        )
+    )
+    if creation_request:
+        return False
+
+    question_or_recall = "?" in query or any(
+        marker in normalized
+        for marker in (
+            "quoi",
+            "que ",
+            "quel",
+            "quels",
+            "quelle",
+            "quelles",
+            "comment",
+            "combien",
+            "ou ",
+            "pourquoi",
+            "chno",
+            "shno",
+            "ach ",
+            "wach",
+            "fin ",
+            "kifach",
+            "ch7al",
+            "montre",
+            "affiche",
+            "rappelle",
+            "detaille",
+            "tell me",
+            "show me",
+        )
+    )
+    return question_or_recall
+
+
 def _merge_with_conversation_context(
     current: QueryEntities,
     previous: QueryEntities,
@@ -204,6 +270,11 @@ def detect_intent(
                 clarification_needed = True
                 clarification_reason = "modification_day_out_of_range"
                 missing_fields.append("jour")
+    elif isinstance(program, dict) and _is_question_about_current_plan(query):
+        # Les questions sur un séjour existant vont au chat Gemini avec son
+        # contexte; elles ne relancent pas les recherches/la création du plan.
+        intent = Intent.GENERAL
+        confidence = max(confidence, 0.85)
     elif intent in _INTENTS_REQUIRING_DESTINATION and not merged.destination:
         clarification_needed = True
         clarification_reason = "missing_destination"

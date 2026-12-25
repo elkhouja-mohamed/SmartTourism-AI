@@ -1,6 +1,7 @@
 """Tests unitaires du moteur modulaire de planification touristique."""
 
 import json
+from itertools import pairwise
 
 import pytest
 
@@ -9,6 +10,7 @@ from planner.budget import calculate_planning_budget
 from planner.itinerary import (
     attach_travel_plan,
     build_itinerary,
+    day_stops,
     haversine_km,
     sort_by_distance,
 )
@@ -139,7 +141,9 @@ def test_budget_breakdown_handles_parentheses_duplicates_and_category_priority()
     }
 
 
-def test_budget_breakdown_lists_unusable_and_free_prices_consistently():
+def test_budget_breakdown_lists_unusable_and_free_prices_consistently(monkeypatch):
+    # Isole le test du taux de change réseau : le prix en EUR reste non converti.
+    monkeypatch.setattr("tools.budget.convert_to_mad", lambda *_args, **_kwargs: None)
     report = calculate_planning_budget(
         "Marrakech",
         days=2,
@@ -731,6 +735,157 @@ def test_build_itinerary_allocates_unique_places_and_nearest_slots():
     ] == ["H1", "H3", "H2"]
     assert [day["activity"]["name"] for day in days] == ["A1", "A3", "A2"]
     assert days[0]["opening_notes"] == ["09:00"]
+
+
+def test_day_stops_deduplicates_repeated_place_even_when_not_consecutive():
+    gorge = {
+        "name": "Gorges de Sidi Boubkere",
+        "osm_type": "node",
+        "osm_id": 2878481003,
+        "latitude": 31.4390028,
+        "longitude": -5.9886168,
+    }
+    day = {
+        "day": 1,
+        "places": [
+            gorge,
+            {
+                "name": "Gorges du Dades",
+                "osm_type": "way",
+                "osm_id": 305132798,
+                "latitude": 31.4432671,
+                "longitude": -5.987377,
+            },
+        ],
+        "restaurant": {
+            "name": "Hotel Restaurant Adrar",
+            "latitude": 31.3727028,
+            "longitude": -5.9864336,
+        },
+        "activity": dict(
+            gorge,
+            name="Gorges de Sidi Boubkere (activité)",
+        ),
+        "accommodation": {
+            "name": "Hotel Amgoune",
+            "latitude": 31.3709264,
+            "longitude": -5.9846565,
+        },
+    }
+
+    stops = day_stops(day)
+
+    assert [stop["name"] for stop in stops] == [
+        "Gorges de Sidi Boubkere",
+        "Gorges du Dades",
+        "Hotel Restaurant Adrar",
+        "Hotel Amgoune",
+    ]
+    assert len({
+        (stop.get("osm_type"), stop.get("osm_id"), stop.get("name"))
+        for stop in stops
+    }) == len(stops)
+
+
+def test_attach_travel_plan_does_not_add_return_trip_from_repeated_place():
+    seen_stops: list[list[str]] = []
+
+    def fake_provider(points, mode):
+        seen_stops.append([point["name"] for point in points])
+        return [
+            {
+                "from_name": origin["name"],
+                "to_name": destination["name"],
+                "mode": mode,
+                "distance_km": 1.0,
+                "duration_minutes": 12.0,
+                "is_estimate": False,
+                "source": "osrm",
+                "source_url": "https://www.openstreetmap.org/directions?engine=fossgis_osrm_foot&route=31.000000,-8.000000;31.001000,-8.000000",
+                "status": "ok",
+            }
+            for origin, destination in pairwise(points)
+        ]
+
+    program = {
+        "destination": "Marrakech",
+        "currency": "MAD",
+        "items": [
+            {
+                "day": 1,
+                "places": [
+                    {
+                        "name": "Musée",
+                        "osm_type": "node",
+                        "osm_id": 1,
+                        "latitude": 31.60,
+                        "longitude": -8.00,
+                    },
+                    {
+                        "name": "Jardin",
+                        "osm_type": "node",
+                        "osm_id": 2,
+                        "latitude": 31.61,
+                        "longitude": -8.01,
+                    },
+                ],
+                "activity": {
+                    "name": "Visite du Musée",
+                    "osm_type": "node",
+                    "osm_id": 1,
+                    "latitude": 31.60,
+                    "longitude": -8.00,
+                },
+            }
+        ],
+    }
+
+    updated = attach_travel_plan(
+        program,
+        mode="foot",
+        currency="MAD",
+        route_provider=fake_provider,
+    )
+
+    assert seen_stops == [["Musée", "Jardin"]]
+    day = updated["items"][0]
+    assert day["travel_distance_km"] == 1.0
+    assert day["travel_duration_minutes"] == 12.0
+    assert [(leg["from_name"], leg["to_name"]) for leg in day["travel_legs"]] == [
+        ("Musée", "Jardin")
+    ]
+
+
+def test_build_itinerary_does_not_reuse_place_identity_in_other_slots():
+    place = {
+        "name": "Gorges du Dades",
+        "osm_type": "way",
+        "osm_id": 305132798,
+        "latitude": 31.4432671,
+        "longitude": -5.987377,
+    }
+
+    program = build_itinerary(
+        "Boumalne Dades",
+        1,
+        currency="MAD",
+        budget=None,
+        tourism=[place],
+        restaurants=[
+            {
+                "name": "Restaurant des Gorges",
+                "latitude": 31.44,
+                "longitude": -5.98,
+            }
+        ],
+        accommodations=[],
+        activities=[dict(place, name="Randonnée Gorges du Dades")],
+    )
+
+    day = program["items"][0]
+    assert [item["name"] for item in day["places"]] == ["Gorges du Dades"]
+    assert day["restaurant"]["name"] == "Restaurant des Gorges"
+    assert day["activity"] is None
 
 
 def test_build_itinerary_never_recycles_places_or_slots():

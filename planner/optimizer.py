@@ -16,7 +16,7 @@ from typing import Any
 
 from planner.budget import _category
 from planner.itinerary import attach_travel_plan
-from tools.budget import normalize_currency, parse_price
+from tools.budget import normalize_currency, parse_price, price_quantity
 
 _FREE_MARKERS = ("gratuit", "free", "libre", "public", "park", "garden", "jardin")
 
@@ -50,7 +50,7 @@ def _item_cost(item: dict[str, Any], currency: str) -> float | None:
     )
     if amount is None or not convertible or amount < 0:
         return None
-    return float(amount)
+    return round(float(amount) * price_quantity(item), 2)
 
 
 def _program_budget_items(program: dict[str, Any]) -> list[dict[str, Any]]:

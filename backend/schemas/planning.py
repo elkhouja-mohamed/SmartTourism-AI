@@ -9,6 +9,7 @@ from backend.schemas.agent import AgentResponse
 from backend.schemas.conversation import ConversationSummaryResponse
 from tools.budget import DEFAULT_CURRENCY, SUPPORTED_CURRENCIES
 from tools.models import Place
+from tools.routing import normalize_routing_urls
 
 
 class TripPlanRequest(BaseModel):
@@ -128,6 +129,17 @@ class TripPlanResponse(BaseModel):
     places: list[Place] = Field(default_factory=list)
     steps: list[str] = Field(default_factory=list)
 
+    @field_validator(
+        "program",
+        "budget_report",
+        "budget_validation",
+        "budget_alternatives",
+    )
+    @classmethod
+    def normalize_routing_links(cls, value: Any) -> Any:
+        """Remplace les anciennes URL API OSRM par des liens cartographiques."""
+        return normalize_routing_urls(value)
+
     @model_validator(mode="after")
     def sync_from_agent(self) -> "TripPlanResponse":
         """Garantit la cohérence des champs de premier niveau."""
@@ -182,3 +194,14 @@ class LatestPlanResponse(BaseModel):
     places: list[Place] = Field(default_factory=list)
     entities: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime | None = None
+
+    @field_validator(
+        "program",
+        "budget_report",
+        "budget_validation",
+        "budget_alternatives",
+    )
+    @classmethod
+    def normalize_routing_links(cls, value: Any) -> Any:
+        """Remplace les anciennes URL API OSRM par des liens cartographiques."""
+        return normalize_routing_urls(value)

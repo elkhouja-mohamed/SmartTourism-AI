@@ -405,8 +405,12 @@ def test_plan_trip_exposes_travel_and_optimization_fields(planning_env, monkeypa
                             "duration_minutes": 15.0,
                             "is_estimate": False,
                             "source": "osrm",
-                            "source_name": "OSRM (OpenStreetMap)",
-                            "source_url": "https://routing.openstreetmap.de/route",
+                            "source_name": "OSRM (OpenStreetMap, foot)",
+                            "source_url": (
+                                "https://www.openstreetmap.org/directions"
+                                "?engine=fossgis_osrm_foot&route="
+                                "31.630000,-8.000000;31.650000,-8.020000"
+                            ),
                             "status": "ok",
                         }
                     ],
@@ -431,8 +435,12 @@ def test_plan_trip_exposes_travel_and_optimization_fields(planning_env, monkeypa
                 "estimated_legs": 0,
                 "sources": [
                     {
-                        "name": "OSRM (OpenStreetMap)",
-                        "url": "https://routing.openstreetmap.de/route",
+                        "name": "OSRM (OpenStreetMap, foot)",
+                        "url": (
+                            "https://www.openstreetmap.org/directions"
+                            "?engine=fossgis_osrm_foot&route="
+                            "31.630000,-8.000000;31.650000,-8.020000"
+                        ),
                     }
                 ],
             },

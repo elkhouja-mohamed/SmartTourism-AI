@@ -44,6 +44,14 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_temperature: float = 0.2
 
+    # Recherche Web touristique (facultative, OSM reste la source géographique).
+    tavily_api_key: str = ""
+    tavily_enabled: bool = True
+    tavily_timeout_seconds: float = 12.0
+    tavily_cache_ttl_seconds: int = 6 * 60 * 60
+    tavily_max_results: int = 8
+    tavily_search_depth: str = "basic"
+
     # Authentification et sessions
     auth_session_duration_hours: int = 24
     auth_cookie_name: str = "smart_tourism_session"

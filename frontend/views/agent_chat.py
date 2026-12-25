@@ -16,6 +16,7 @@ from frontend.components.icons import asset_path, lucide_icon
 from frontend.components.itinerary import render_itinerary
 from frontend.components.map_view import render_map
 from frontend.components.response_formatter import render_response_html
+from tools.routing import normalize_routing_url
 
 SUGGESTIONS: dict[str, str] = {
     "Que visiter à Marrakech ?": "Que visiter à Marrakech ?",
@@ -34,8 +35,8 @@ def _safe_url(value: Any) -> str | None:
     """Retourne une URL http(s) valide ou None (protection contre les liens dangereux)."""
     if not isinstance(value, str):
         return None
-    url = value.strip()
-    if not url:
+    url = normalize_routing_url(value.strip())
+    if not isinstance(url, str) or not url:
         return None
     try:
         parsed = urlparse(url)
@@ -259,10 +260,22 @@ def _without_card_repetitions(content: str, places: list[Any]) -> str:
     if not names:
         return content
     kept: list[str] = []
+    suppress_card_details = False
     for line in content.splitlines():
         stripped = line.strip()
         candidate = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", stripped).casefold()
+        numbered_item = re.match(r"^\s*\d+[.)]\s+", stripped) is not None
+        bullet_detail = re.match(r"^\s*[-*•]\s+", stripped) is not None
+        if numbered_item and suppress_card_details:
+            suppress_card_details = False
+        elif suppress_card_details and (not stripped or bullet_detail):
+            continue
+        elif suppress_card_details:
+            suppress_card_details = False
         if candidate and any(name in candidate for name in names):
+            suppress_card_details = True
+            continue
+        if suppress_card_details:
             continue
         kept.append(line)
     return "\n".join(kept).strip()

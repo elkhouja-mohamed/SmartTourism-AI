@@ -9,6 +9,9 @@ import httpx
 import pytest
 
 from backend.core.config import Settings
+from backend.schemas.agent import AgentResponse
+from backend.schemas.conversation import ConversationMessageResponse
+from backend.schemas.planning import LatestPlanResponse
 from planner.budget import calculate_planning_budget
 from planner.itinerary import attach_travel_plan
 from tools import routing, tariffs
@@ -58,6 +61,110 @@ def _points():
     ]
 
 
+def test_normalize_routing_url_converts_legacy_osrm_api_links():
+    legacy_foot = (
+        "https://routing.openstreetmap.de/routed-foot/route/v1/foot/"
+        "-8.003000,31.641000;-7.987000,31.632000;"
+        "-7.989000,31.626000?overview=false&steps=false&alternatives=false"
+    )
+    expected_foot = (
+        "https://www.openstreetmap.org/directions"
+        "?engine=fossgis_osrm_foot&route="
+        "31.641000,-8.003000;31.632000,-7.987000;31.626000,-7.989000"
+    )
+    assert routing.normalize_routing_url(legacy_foot) == expected_foot
+    assert routing.normalize_routing_url(expected_foot) == expected_foot
+
+    legacy_bike = (
+        "https://routing.openstreetmap.de/routed-bike/route/v1/bike/"
+        "-8.003000,31.641000;-7.987000,31.632000"
+    )
+    assert "engine=fossgis_osrm_bike" in routing.normalize_routing_url(legacy_bike)
+    legacy_car = (
+        "https://router.project-osrm.org/route/v1/driving/"
+        "-8.003000,31.641000;-7.987000,31.632000?overview=false"
+    )
+    assert "engine=fossgis_osrm_car" in routing.normalize_routing_url(legacy_car)
+
+    assert routing.normalize_routing_url("https://example.org/page") == (
+        "https://example.org/page"
+    )
+    assert routing.normalize_routing_url("javascript:alert(1)") == (
+        "javascript:alert(1)"
+    )
+    assert routing.normalize_routing_url(legacy_foot.rsplit(";", 1)[0]) != legacy_foot
+    malformed = (
+        "https://routing.openstreetmap.de/routed-foot/route/v1/foot/not-a-coordinate"
+    )
+    assert routing.normalize_routing_url(malformed) == malformed
+    assert routing.normalize_routing_url(None) is None
+
+    normalized = routing.normalize_routing_urls(
+        {
+            "items": [
+                {
+                    "travel_legs": [
+                        {"source_url": legacy_foot, "source_api_url": legacy_foot}
+                    ]
+                }
+            ],
+            "travel_summary": {"sources": [{"name": "OSRM", "url": legacy_foot}]},
+            "source_api_url": legacy_foot,
+        }
+    )
+    leg = normalized["items"][0]["travel_legs"][0]
+    assert leg["source_url"] == expected_foot
+    assert leg["source_api_url"] == legacy_foot
+    assert normalized["travel_summary"]["sources"][0]["url"] == expected_foot
+    assert normalized["source_api_url"] == legacy_foot
+
+
+def test_api_schemas_expose_readable_links_for_saved_legacy_programs():
+    legacy_foot = (
+        "https://routing.openstreetmap.de/routed-foot/route/v1/foot/"
+        "-8.003000,31.641000;-7.987000,31.632000?overview=false"
+    )
+    expected = (
+        "https://www.openstreetmap.org/directions"
+        "?engine=fossgis_osrm_foot&route="
+        "31.641000,-8.003000;31.632000,-7.987000"
+    )
+    program = {
+        "destination": "Marrakech",
+        "travel_summary": {"sources": [{"name": "OSRM", "url": legacy_foot}]},
+        "items": [
+            {
+                "day": 1,
+                "travel_legs": [
+                    {"from_name": "A", "to_name": "B", "source_url": legacy_foot}
+                ],
+                "transport_items": [
+                    {"name": "Trajet A → B", "source_url": legacy_foot}
+                ],
+            }
+        ],
+    }
+
+    agent = AgentResponse(query="q", intent="trip_planning", response="ok", program=program)
+    assert agent.program["items"][0]["travel_legs"][0]["source_url"] == expected
+    assert agent.program["items"][0]["transport_items"][0]["source_url"] == expected
+    assert agent.program["travel_summary"]["sources"][0]["url"] == expected
+
+    latest = LatestPlanResponse(found=True, program=program)
+    assert latest.program["items"][0]["travel_legs"][0]["source_url"] == expected
+
+    from datetime import UTC, datetime
+
+    message = ConversationMessageResponse(
+        id=1,
+        role="assistant",
+        content="ok",
+        details={"program": program},
+        created_at=datetime.now(UTC),
+    )
+    assert message.details["program"]["items"][0]["travel_legs"][0]["source_url"] == expected
+
+
 def test_route_path_calls_osrm_once_for_all_waypoints_and_caches(monkeypatch):
     settings = _settings(
         monkeypatch,
@@ -98,7 +205,13 @@ def test_route_path_calls_osrm_once_for_all_waypoints_and_caches(monkeypatch):
     assert legs[0]["is_estimate"] is False
     assert legs[0]["status"] == "ok"
     assert legs[0]["source"] == "osrm"
-    assert legs[0]["source_url"] == url
+    assert legs[0]["source_api_url"] == url
+    assert legs[0]["source_url"] == (
+        "https://www.openstreetmap.org/directions"
+        "?engine=fossgis_osrm_foot&route="
+        "31.641000,-8.003000;31.632000,-7.987000;31.626000,-7.989000"
+    )
+    assert legs[0]["source_name"] == "OSRM (OpenStreetMap, foot)"
     assert legs[0]["retrieved_at"] is not None
     assert legs[1]["distance_km"] == 0.8
     assert legs[1]["duration_minutes"] == 10.0
@@ -143,6 +256,81 @@ def test_route_path_uses_mode_specific_profiles(monkeypatch):
     assert urls[0].startswith("https://routing.example.test/foot/route/v1/foot/")
     assert urls[1].startswith("https://routing.example.test/bike/route/v1/bike/")
     assert urls[2].startswith("https://routing.example.test/car/route/v1/driving/")
+
+
+def test_build_directions_url_uses_osm_conventions_and_mode_engines():
+    points = _points()
+    assert routing.build_directions_url(points, "foot") == (
+        "https://www.openstreetmap.org/directions"
+        "?engine=fossgis_osrm_foot&route="
+        "31.641000,-8.003000;31.632000,-7.987000;31.626000,-7.989000"
+    )
+    assert "engine=fossgis_osrm_bike" in routing.build_directions_url(points, "bike")
+    assert "engine=fossgis_osrm_car" in routing.build_directions_url(points, "car")
+    assert routing.build_directions_url(points[:2], "foot") == (
+        "https://www.openstreetmap.org/directions"
+        "?engine=fossgis_osrm_foot&route=31.641000,-8.003000;31.632000,-7.987000"
+    )
+    assert routing.build_directions_url(points[:1], "foot") is None
+    assert routing.build_directions_url([], "foot") is None
+    assert routing.build_directions_url(
+        [points[0], {"name": "Sans GPS"}], "foot"
+    ) is None
+
+
+def test_route_path_rejects_non_finite_or_negative_metrics_and_falls_back(monkeypatch):
+    _settings(monkeypatch)
+    invalid_payloads = [
+        {"distance": float("nan"), "duration": 60.0},
+        {"distance": 100.0, "duration": float("inf")},
+        {"distance": -1.0, "duration": 60.0},
+        {"distance": True, "duration": 60.0},
+        {"distance": "n/a", "duration": 60.0},
+        {"distance": 100.0},
+    ]
+    for payload in invalid_payloads:
+        routing.reset_routing_state()
+        monkeypatch.setattr(
+            routing.httpx,
+            "get",
+            lambda *args, _payload=payload, **kwargs: FakeRoutingResponse(
+                {"code": "Ok", "routes": [{"legs": [_payload, _payload]}]}
+            ),
+        )
+        legs = routing.route_path(_points(), "foot")
+        assert len(legs) == 2
+        assert all(leg["is_estimate"] is True for leg in legs)
+        assert all(leg["status"] == "fallback" for leg in legs)
+        assert all(leg["source"] == "haversine-estimate" for leg in legs)
+        assert all(leg["source_url"] is None for leg in legs)
+
+
+def test_route_path_converts_osrm_meters_and_seconds_without_drift(monkeypatch):
+    _settings(monkeypatch)
+    monkeypatch.setattr(
+        routing.httpx,
+        "get",
+        lambda *args, **kwargs: FakeRoutingResponse(
+            {
+                "code": "Ok",
+                "routes": [
+                    {
+                        "legs": [
+                            {"distance": 2307.6, "duration": 1852.7},
+                            {"distance": 0.0, "duration": 0.0},
+                        ]
+                    }
+                ],
+            }
+        ),
+    )
+
+    legs = routing.route_path(_points(), "foot")
+
+    assert legs[0]["distance_km"] == 2.308
+    assert legs[0]["duration_minutes"] == 30.9
+    assert legs[1]["distance_km"] == 0.0
+    assert legs[1]["duration_minutes"] == 0.0
 
 
 def test_route_path_falls_back_to_explicit_estimate_and_breaks_circuit(monkeypatch):

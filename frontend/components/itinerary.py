@@ -9,6 +9,7 @@ from urllib.parse import quote, urlparse
 import streamlit as st
 
 from frontend.components.icons import lucide_icon
+from tools.routing import normalize_routing_url
 
 _SLOT_LABELS = {
     "accommodation": ("Hébergement", "bed-double"),
@@ -76,8 +77,8 @@ def _safe_url(value: Any) -> str | None:
     """Retourne une URL http(s) valide ou None."""
     if not isinstance(value, str):
         return None
-    url = value.strip()
-    if not url:
+    url = normalize_routing_url(value.strip())
+    if not isinstance(url, str) or not url:
         return None
     try:
         parsed = urlparse(url)
@@ -110,6 +111,8 @@ def _price_status(place: dict[str, Any]) -> str:
         return "Gratuit (mode de déplacement)"
     if reliability in {"estimate", "estimated", "indicative"} or place.get("is_estimate"):
         return "Coût estimé"
+    if reliability == "cross_checked":
+        return "Prix recoupé sur plusieurs sources, à confirmer"
     if reliability in {"declared", "open_data", "unverified"}:
         return "Prix estimé depuis une source, à confirmer"
     return "Prix estimé, source à confirmer"
@@ -485,6 +488,9 @@ def program_sources(program: dict[str, Any] | None) -> list[dict[str, str]]:
                     )
                 )
             for url, source_name in candidates:
+                if not url:
+                    continue
+                url = normalize_routing_url(str(url))
                 if not url or url in seen:
                     continue
                 seen.add(str(url))
@@ -516,6 +522,9 @@ def program_sources(program: dict[str, Any] | None) -> list[dict[str, str]]:
                     )
                 )
             for url, source_name in candidates:
+                if not url:
+                    continue
+                url = normalize_routing_url(str(url))
                 if not url or url in seen:
                     continue
                 seen.add(str(url))
@@ -531,6 +540,9 @@ def program_sources(program: dict[str, Any] | None) -> list[dict[str, str]]:
         if not isinstance(source, dict):
             continue
         url = source.get("url")
+        if not url:
+            continue
+        url = normalize_routing_url(str(url))
         if not url or url in seen:
             continue
         seen.add(str(url))

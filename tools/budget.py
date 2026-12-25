@@ -9,6 +9,7 @@ Le calcul distingue strictement :
 
 from __future__ import annotations
 
+import math
 import re
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -190,6 +191,25 @@ def parse_price(
     )
 
 
+def price_quantity(item: dict[str, Any]) -> float:
+    """Quantité multiplicatrice explicite d'un prix unitaire (défaut : 1).
+
+    Seules les sources qui fournissent une unité (« par personne », « par
+    nuit »...) et une quantité connue renseignent ce champ. Sans information
+    explicite, le prix reste compté une fois pour éviter toute invention.
+    """
+    raw = item.get("price_quantity", 1) if isinstance(item, dict) else 1
+    if isinstance(raw, bool):
+        return 1.0
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return 1.0
+    if not math.isfinite(value) or value <= 0 or value > 99:
+        return 1.0
+    return value
+
+
 def _item_label(item: dict[str, Any], index: int) -> str:
     name = str(item.get("name") or "").strip()
     category = str(item.get("category") or "").strip()
@@ -275,16 +295,22 @@ def calculate_trip_budget(
         if not isinstance(item, dict):
             continue
         label = _item_label(item, index)
-        amount, item_currency, convertible = _parse_price(
+        unit_amount, item_currency, convertible = _parse_price(
             item.get("price"),
             item_currency=item.get("price_currency") or item.get("currency"),
             target_currency=target_currency,
+        )
+        quantity = price_quantity(item)
+        amount = (
+            round(float(unit_amount) * quantity, 2)
+            if unit_amount is not None
+            else None
         )
         original_amount = amount
         original_currency = item_currency
         exchange: dict[str, Any] | None = None
         if amount is not None and not convertible and target_currency == "MAD" and item_currency:
-            exchange = convert_to_mad(amount, item_currency)
+            exchange = convert_to_mad(original_amount, item_currency)
             if exchange is not None:
                 amount = float(exchange["amount"])
                 item_currency = "MAD"
@@ -336,7 +362,13 @@ def calculate_trip_budget(
                 "price_source": item.get("price_source") or reliability,
                 "reliability": reliability,
                 "status": status,
-                "verified": bool(source_url),
+                "verified": reliability in {"official", "official_website", "free_mode"},
+                "validation_status": item.get("price_validation_status")
+                or ("confirmed_source" if status == "confirmed" else "not_confirmed"),
+                "price_evidence": item.get("price_evidence"),
+                "price_unit": item.get("price_unit"),
+                "quantity": quantity,
+                "unit_price": round(amount / quantity, 2) if quantity else amount,
                 "retrieved_at": (
                     item.get("price_retrieved_at")
                     or item.get("retrieved_at")

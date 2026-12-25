@@ -908,3 +908,40 @@ def test_safe_fetch_follows_validated_public_redirects(monkeypatch):
         is None
     )
     assert len(calls) == 4
+
+
+def test_per_person_transport_tariff_is_multiplied_for_travelers(monkeypatch, tmp_path):
+    feed = _write_json_feed(
+        tmp_path,
+        [
+            {
+                "name": "Navette aéroport",
+                "category": "transport",
+                "destination": "Marrakech",
+                "mode": "bus",
+                "unit": "per_person",
+                "price": "30",
+                "currency": "MAD",
+                "source_name": "Régie locale",
+                "source_url": "https://transport.gov.ma/navette",
+                "reliability": "official",
+            }
+        ],
+    )
+    _install_settings(
+        monkeypatch,
+        official_tariff_feeds=str(feed),
+        official_tariffs_enabled=True,
+    )
+    tariffs.reset_tariff_state()
+
+    cost = tariffs.resolve_transport_cost(
+        {"mode": "bus", "distance_km": 8.0},
+        destination="Marrakech",
+        currency="MAD",
+        adults=3,
+    )
+
+    assert cost is not None
+    assert cost["amount"] == 90.0
+    assert cost["price_reliability"] == "official"

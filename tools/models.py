@@ -41,6 +41,10 @@ class Place(BaseModel):
     price_source_url: str | None = None
     price_retrieved_at: datetime | None = None
     price_reliability: str | None = None
+    price_validation_status: str | None = None
+    price_evidence: str | None = None
+    price_unit: str | None = None
+    price_quantity: int | None = None
     availability: str | None = None
     source: str = Field(default="openstreetmap")
     source_name: str | None = None

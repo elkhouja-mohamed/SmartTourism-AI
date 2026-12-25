@@ -306,7 +306,7 @@ def _render_plan(
                             _render_chat_message(
                                 message,
                                 index=index,
-                                show_place_cards=False,
+                                show_place_cards=True,
                                 show_structured_extras=False,
                             )
                 else:

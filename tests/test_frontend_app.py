@@ -647,7 +647,7 @@ def test_dashboard_renders_stats_latest_plan_and_map():
         assert any("Jardin Majorelle" in value for value in markdown_values)
         assert any("Dernier itinéraire" in item.value for item in at.subheader)
         assert any(
-            "Coût des prix explicites" == metric.label for metric in at.metric
+            "Total des coûts connus" == metric.label for metric in at.metric
         )
         folium_mock.assert_called_once()
         assert any(
@@ -700,7 +700,8 @@ def test_planning_page_submits_form_and_renders_itinerary_and_budget():
         assert any("Le Jardin" in value for value in markdown_values)
         metrics = {metric.label: metric.value for metric in at.metric}
         assert metrics["Budget défini"] == "1 500 MAD"
-        assert metrics["Budget restant"] == "1 050 MAD"
+        # Un élément sans prix explicite empêche de calculer un solde fiable.
+        assert metrics["Budget restant"] == "Indisponible"
         folium_mock.assert_called_once()
         assert any(
             button.key == "planning_continue_chat" for button in at.button
@@ -1073,8 +1074,12 @@ def test_planning_page_renders_travel_and_optimization_feedback():
                         "distance_km": 1.2,
                         "duration_minutes": 15.0,
                         "is_estimate": False,
-                        "source_name": "OSRM (OpenStreetMap)",
-                        "source_url": "https://routing.openstreetmap.de/route",
+                        "source_name": "OSRM (OpenStreetMap, foot)",
+                        "source_url": (
+                            "https://www.openstreetmap.org/directions"
+                            "?engine=fossgis_osrm_foot&route="
+                            "31.630000,-8.000000;31.650000,-8.020000"
+                        ),
                     }
                 ],
             }
@@ -1088,8 +1093,12 @@ def test_planning_page_renders_travel_and_optimization_feedback():
             "estimated_legs": 0,
             "sources": [
                 {
-                    "name": "OSRM (OpenStreetMap)",
-                    "url": "https://routing.openstreetmap.de/route",
+                    "name": "OSRM (OpenStreetMap, foot)",
+                    "url": (
+                        "https://www.openstreetmap.org/directions"
+                        "?engine=fossgis_osrm_foot&route="
+                        "31.630000,-8.000000;31.650000,-8.020000"
+                    ),
                 }
             ],
         },

@@ -11,6 +11,7 @@ from typing import Any
 from backend.core.config import get_settings
 from tools import routing, tariffs
 from tools.budget import normalize_currency
+from tools.normalization import normalize_name_key
 
 
 def haversine_km(first: dict[str, Any], second: dict[str, Any]) -> float:
@@ -61,35 +62,60 @@ def _has_coordinates(place: dict[str, Any]) -> bool:
     return True
 
 
-def _append_stop(stops: list[dict[str, Any]], place: Any) -> None:
+def _place_identity_keys(place: dict[str, Any]) -> set[tuple[Any, ...]]:
+    """Clés d'identité d'un lieu (objet OSM et/ou nom normalisé + GPS)."""
+    if not isinstance(place, dict):
+        return set()
+    keys: set[tuple[Any, ...]] = set()
+    name_key = normalize_name_key(str(place.get("name") or ""))
+    if name_key:
+        if _has_coordinates(place):
+            keys.add(
+                (
+                    "place",
+                    name_key,
+                    round(float(place["latitude"]), 5),
+                    round(float(place["longitude"]), 5),
+                )
+            )
+        else:
+            keys.add(("name", name_key))
+    osm_type = str(place.get("osm_type") or "").strip().lower()
+    osm_id = place.get("osm_id")
+    if osm_type and osm_id is not None:
+        keys.add(("osm", osm_type, str(osm_id)))
+    return keys
+
+
+def _append_stop(
+    stops: list[dict[str, Any]],
+    seen: set[tuple[Any, ...]],
+    place: Any,
+) -> None:
     if not isinstance(place, dict) or not place.get("name"):
         return
     if not _has_coordinates(place):
         return
-    key = (
-        place.get("name"),
-        round(float(place["latitude"]), 5),
-        round(float(place["longitude"]), 5),
-    )
-    if stops:
-        previous = stops[-1]
-        previous_key = (
-            previous.get("name"),
-            round(float(previous["latitude"]), 5),
-            round(float(previous["longitude"]), 5),
-        )
-        if key == previous_key:
-            return
+    keys = _place_identity_keys(place)
+    if keys & seen:
+        return
+    seen.update(keys)
     stops.append(place)
 
 
 def day_stops(day: dict[str, Any]) -> list[dict[str, Any]]:
-    """Retourne la suite ordonnée des étapes géolocalisées d'une journée."""
+    """Retourne la suite ordonnée des étapes géolocalisées uniques d'une journée.
+
+    Un même lieu ne doit jamais être parcouru deux fois dans la journée, même
+    s'il apparaît à la fois comme visite et comme activité (doublon OSM) : cela
+    créerait un aller-retour artificiel et gonflerait distance et durée.
+    """
     stops: list[dict[str, Any]] = []
+    seen: set[tuple[Any, ...]] = set()
     for place in day.get("places") or []:
-        _append_stop(stops, place)
+        _append_stop(stops, seen, place)
     for key in ("restaurant", "activity", "accommodation"):
-        _append_stop(stops, day.get(key))
+        _append_stop(stops, seen, day.get(key))
     return stops
 
 
@@ -303,6 +329,21 @@ def _slot_for_day(
     return items[day_index] if day_index < len(items) else None
 
 
+def _sorted_unique_places(
+    items: list[dict[str, Any]],
+    used_identities: set[tuple[Any, ...]],
+) -> list[dict[str, Any]]:
+    """Trie par proximité en écartant tout lieu déjà retenu ailleurs."""
+    unique: list[dict[str, Any]] = []
+    for place in sort_by_distance(list(items)):
+        keys = _place_identity_keys(place)
+        if keys & used_identities:
+            continue
+        used_identities.update(keys)
+        unique.append(place)
+    return unique
+
+
 def build_itinerary(
     destination: str,
     days: int,
@@ -324,16 +365,18 @@ def build_itinerary(
     Les lieux touristiques sont ordonnés par proximité puis répartis entre les
     jours sans répétition. Restaurants, hébergements et activités sont triés
     par distance et attribués chacun à un seul jour lorsque le nombre
-    d'options le permet.
+    d'options le permet. Un lieu déjà retenu comme visite (ou dans un autre
+    créneau) n'est jamais réutilisé comme activité, restaurant ou hébergement.
     """
     duration = max(1, int(days))
     normalized_currency = normalize_currency(currency)
     if normalized_currency is None:
         raise ValueError("Devise absente ou non prise en charge pour l'itinéraire.")
-    ordered_tourism = sort_by_distance(list(tourism))
-    restaurant_list = sort_by_distance(list(restaurants))
-    accommodation_list = sort_by_distance(list(accommodations))
-    activity_list = sort_by_distance(list(activities))
+    used_identities: set[tuple[Any, ...]] = set()
+    ordered_tourism = _sorted_unique_places(list(tourism), used_identities)
+    restaurant_list = _sorted_unique_places(list(restaurants), used_identities)
+    accommodation_list = _sorted_unique_places(list(accommodations), used_identities)
+    activity_list = _sorted_unique_places(list(activities), used_identities)
     daily_places = _allocate_daily_places(ordered_tourism, duration)
 
     items: list[dict[str, Any]] = []

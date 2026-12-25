@@ -2,9 +2,10 @@
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from tools.models import Place
+from tools.routing import normalize_routing_urls
 
 
 class AgentRequest(BaseModel):
@@ -49,3 +50,16 @@ class AgentResponse(BaseModel):
     modification: dict[str, Any] | None = None
     modification_result: dict[str, Any] | None = None
     tool_results: list[dict[str, Any]] = Field(default_factory=list)
+
+    @field_validator(
+        "program",
+        "budget_report",
+        "budget_validation",
+        "budget_alternatives",
+        "modification",
+        "modification_result",
+    )
+    @classmethod
+    def normalize_routing_links(cls, value: Any) -> Any:
+        """Remplace les anciennes URL API OSRM par des liens cartographiques."""
+        return normalize_routing_urls(value)

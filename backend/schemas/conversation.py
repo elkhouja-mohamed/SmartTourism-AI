@@ -6,6 +6,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from backend.schemas.agent import AgentResponse
+from tools.routing import normalize_routing_urls
 
 
 class ConversationCreateRequest(BaseModel):
@@ -46,6 +47,12 @@ class ConversationMessageResponse(BaseModel):
     content: str
     details: dict[str, Any] | None = None
     created_at: datetime
+
+    @field_validator("details")
+    @classmethod
+    def normalize_routing_links(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Remplace les anciennes URL API OSRM par des liens cartographiques."""
+        return normalize_routing_urls(value)
 
 
 class ConversationSummaryResponse(BaseModel):

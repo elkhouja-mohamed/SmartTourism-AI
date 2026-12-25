@@ -12,6 +12,7 @@ _TRACEABLE_RELIABILITY = {
     "official_website",
     "open_data",
     "declared",
+    "cross_checked",
     "free_mode",
 }
 

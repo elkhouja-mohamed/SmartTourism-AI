@@ -9,12 +9,14 @@ partir de la distance haversine et de vitesses moyennes : il est toujours marqu�
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from copy import deepcopy
 from datetime import UTC, datetime
 from itertools import pairwise
 from typing import Any, Literal
+from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 from loguru import logger
@@ -52,6 +54,14 @@ _MODE_CONFIG: dict[TravelMode, tuple[str, str]] = {
     "car": ("driving", "routing_car_url"),
 }
 
+# Moteurs de calcul proposés par le site openstreetmap.org pour ses liens
+# d'itinéraires lisibles (mêmes profils FOSSGIS/OSRM que le routage).
+_OSM_DIRECTIONS_ENGINE: dict[TravelMode, str] = {
+    "foot": "fossgis_osrm_foot",
+    "bike": "fossgis_osrm_bike",
+    "car": "fossgis_osrm_car",
+}
+
 # Hypothèses de repli clairement identifiées (jamais présentées comme réelles).
 _FALLBACK_SPEED_KMH: dict[TravelMode, float] = {
     "foot": 4.5,
@@ -82,7 +92,10 @@ class TravelLeg(BaseModel):
     is_estimate: bool = False
     source: str = "osrm"
     source_name: str = "OSRM (OpenStreetMap)"
+    # Lien utilisateur lisible vers la carte/itinéraire OpenStreetMap.
     source_url: str | None = None
+    # Endpoint brut OSRM conservé pour la traçabilité technique uniquement.
+    source_api_url: str | None = None
     status: Literal["ok", "fallback", "unavailable"] = "ok"
     note: str | None = None
     retrieved_at: datetime | None = None
@@ -215,6 +228,129 @@ def _build_request_url(points: list[dict[str, Any]], mode: TravelMode) -> str:
     )
 
 
+def build_directions_url(
+    points: list[dict[str, Any]],
+    mode: str | None = "foot",
+) -> str | None:
+    """Construit une URL OpenStreetMap Directions lisible pour une suite de points.
+
+    Le site OpenStreetMap attend des coordonnées ``latitude,longitude`` séparées
+    par des points-virgules (à ne pas confondre avec l'ordre ``longitude,latitude``
+    de l'API OSRM). Retourne ``None`` si moins de deux points sont exploitables.
+    """
+    normalized_mode = normalize_mode(mode)
+    route_parts: list[str] = []
+    for point in points:
+        if not isinstance(point, dict) or not coordinates_are_valid(
+            point.get("latitude"), point.get("longitude")
+        ):
+            return None
+        route_parts.append(
+            f"{float(point['latitude']):.6f},{float(point['longitude']):.6f}"
+        )
+    if len(route_parts) < 2:
+        return None
+    engine = _OSM_DIRECTIONS_ENGINE[normalized_mode]
+    route = quote(";".join(route_parts), safe=";,")
+    return (
+        "https://www.openstreetmap.org/directions"
+        f"?engine={engine}&route={route}"
+    )
+
+
+_OSRM_PROFILE_TO_MODE: dict[str, TravelMode] = {
+    "foot": "foot",
+    "walking": "foot",
+    "walk": "foot",
+    "bike": "bike",
+    "cycling": "bike",
+    "bicycle": "bike",
+    "driving": "car",
+    "car": "car",
+}
+_USER_ROUTING_URL_KEYS = ("source_url", "price_source_url", "url")
+
+
+def normalize_routing_url(url: Any) -> Any:
+    """Convertit une ancienne URL d'API OSRM en lien OpenStreetMap lisible.
+
+    Les programmes déjà enregistrés avant la correction peuvent contenir des
+    endpoints JSON bruts dans ``source_url``/``url``. La fonction ne touche pas
+    aux autres URL et laisse ``source_api_url`` intacte (traçabilité technique).
+    """
+    if not isinstance(url, str):
+        return url
+    cleaned = url.strip()
+    if not cleaned:
+        return url
+    try:
+        parsed = urlsplit(cleaned)
+    except ValueError:
+        return url
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return url
+    if parsed.netloc.endswith("openstreetmap.org") and parsed.path.rstrip(
+        "/"
+    ) == "/directions":
+        return cleaned
+    parts = [unquote(part) for part in parsed.path.split("/") if part]
+    try:
+        route_index = parts.index("route")
+    except ValueError:
+        return url
+    if (
+        len(parts) < route_index + 4
+        or parts[route_index + 1] != "v1"
+    ):
+        return url
+    mode = _OSRM_PROFILE_TO_MODE.get(parts[route_index + 2].lower())
+    if mode is None:
+        return url
+    points: list[dict[str, float]] = []
+    for raw_chunk in parts[route_index + 3].split(";"):
+        coordinates = raw_chunk.split(",")
+        if len(coordinates) != 2:
+            return url
+        try:
+            longitude = float(coordinates[0])
+            latitude = float(coordinates[1])
+        except (TypeError, ValueError):
+            return url
+        if not coordinates_are_valid(latitude, longitude):
+            return url
+        points.append({"latitude": latitude, "longitude": longitude})
+    return build_directions_url(points, mode) or url
+
+
+def normalize_routing_urls(value: Any) -> Any:
+    """Normalise récursivement les URL de routage d'une structure JSON."""
+    if isinstance(value, dict):
+        normalized: dict[Any, Any] = {}
+        for key, entry in value.items():
+            if key in _USER_ROUTING_URL_KEYS and isinstance(entry, str):
+                normalized[key] = normalize_routing_url(entry)
+            else:
+                normalized[key] = normalize_routing_urls(entry)
+        return normalized
+    if isinstance(value, list):
+        return [normalize_routing_urls(entry) for entry in value]
+    return value
+
+
+def _parse_route_metric(raw_leg: dict[str, Any], key: str) -> float:
+    """Lit une métrique OSRM (mètres/secondes) en rejetant les valeurs invalides."""
+    value = raw_leg.get(key)
+    if isinstance(value, bool):
+        raise RuntimeError(f"Métrique de routage invalide ({key}).")
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError(f"Métrique de routage absente ({key}).") from exc
+    if not math.isfinite(number) or number < 0:
+        raise RuntimeError(f"Métrique de routage invalide ({key}).")
+    return number
+
+
 def _route_from_osrm(
     points: list[dict[str, Any]],
     mode: TravelMode,
@@ -222,6 +358,7 @@ def _route_from_osrm(
     global _LAST_REQUEST_AT
     settings = get_settings()
     url = _build_request_url(points, mode)
+    directions_url = build_directions_url(points, mode)
     headers = {
         "User-Agent": settings.nominatim_user_agent,
         "Accept": "application/json",
@@ -258,13 +395,8 @@ def _route_from_osrm(
     for origin, destination, raw_leg in zip(points, points[1:], raw_legs):
         if not isinstance(raw_leg, dict):
             raise TypeError("Segment de routage invalide.")
-        try:
-            distance_m = float(raw_leg["distance"])
-            duration_s = float(raw_leg["duration"])
-        except (KeyError, TypeError, ValueError) as exc:
-            raise RuntimeError("Distance ou durée de routage absente.") from exc
-        if distance_m < 0 or duration_s < 0:
-            raise RuntimeError("Distance ou durée de routage invalide.")
+        distance_m = _parse_route_metric(raw_leg, "distance")
+        duration_s = _parse_route_metric(raw_leg, "duration")
         leg = _base_leg(origin, destination, mode)
         leg.update(
             {
@@ -274,7 +406,8 @@ def _route_from_osrm(
                 "is_estimate": False,
                 "source": "osrm",
                 "source_name": f"OSRM (OpenStreetMap, {mode})",
-                "source_url": url,
+                "source_url": directions_url,
+                "source_api_url": url,
                 "status": "ok",
                 "note": None,
             }

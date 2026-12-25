@@ -207,6 +207,12 @@ def render_budget_summary(
             )
 
     details: list[str] = []
+    confirmed_total = _number(report.get("confirmed_total"))
+    if confirmed_total is not None:
+        details.append(
+            f"Part confirmée par une source officielle : "
+            f"{_format_amount(confirmed_total, currency)}"
+        )
     if daily is not None:
         details.append(
             f"Coût moyen par jour (coûts sourcés) : "
@@ -237,7 +243,21 @@ def render_budget_summary(
                 if price is None:
                     continue
                 source = item.get("source_url")
+                source_name = str(item.get("source_name") or "source")
+                quantity = _number(item.get("quantity"))
+                unit_price = _number(item.get("unit_price"))
                 line = f"- {name} : {_format_amount(price, currency)}"
+                if (
+                    quantity is not None
+                    and quantity > 1
+                    and unit_price is not None
+                ):
+                    line += (
+                        f" ({quantity:g} × "
+                        f"{_format_amount(unit_price, currency)})"
+                    )
+                elif item.get("price_unit") == "per_night":
+                    line += " (prix indiqué par nuit)"
                 reliability = item.get("reliability")
                 retrieved_at = item.get("retrieved_at")
                 status = item.get("status")
@@ -250,8 +270,12 @@ def render_budget_summary(
                 if retrieved_at:
                     line += f" · récupéré le {retrieved_at}"
                 if source:
-                    line += f" ([source]({source}))"
+                    safe_label = source_name.replace("[", "(").replace("]", ")")
+                    line += f" ([{safe_label}]({source}))"
                 st.markdown(line)
+                evidence = item.get("price_evidence")
+                if isinstance(evidence, str) and evidence.strip():
+                    st.text(f"Extrait source : {evidence.strip()[:300]}")
                 exchange_source = item.get("exchange_source_url")
                 exchange_attribution = item.get("exchange_attribution_url")
                 exchange_at = item.get("exchange_retrieved_at")

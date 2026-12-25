@@ -268,7 +268,20 @@ def format_places_context(places: list[dict[str, Any]]) -> str:
             currency = place.get("price_currency")
             if currency and currency not in price_text:
                 price_text = f"{price_text} {currency}"
+            if place.get("price_reliability") in {"unverified", "cross_checked"}:
+                price_text += " (estimation Web non confirmée)"
             details.append(f"prix: {price_text}")
+            if place.get("price_validation_status"):
+                details.append(f"validation prix: {place['price_validation_status']}")
+            price_source_name = place.get("price_source_name")
+            price_source_url = place.get("price_source_url")
+            if price_source_name or price_source_url:
+                price_source = str(price_source_name or "Source tarifaire")
+                if price_source_url:
+                    price_source = f"{price_source} ({price_source_url})"
+                details.append(f"source prix: {price_source}")
+            if place.get("price_evidence"):
+                details.append(f"preuve tarifaire: {str(place['price_evidence'])[:300]}")
         if place.get("availability"):
             details.append(f"disponibilité: {place['availability']}")
         source_name = place.get("source_name") or place.get("source")

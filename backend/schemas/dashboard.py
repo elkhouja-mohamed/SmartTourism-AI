@@ -3,11 +3,12 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from backend.schemas.auth import HistoryItemResponse, UserResponse
 from backend.schemas.conversation import ConversationSummaryResponse
 from tools.models import Place
+from tools.routing import normalize_routing_urls
 
 
 class DashboardStats(BaseModel):
@@ -29,6 +30,12 @@ class LatestPlanSummary(BaseModel):
     budget_validation: dict[str, Any] | None = None
     places: list[Place] = Field(default_factory=list)
     created_at: datetime | None = None
+
+    @field_validator("program", "budget_report", "budget_validation")
+    @classmethod
+    def normalize_routing_links(cls, value: Any) -> Any:
+        """Remplace les anciennes URL API OSRM par des liens cartographiques."""
+        return normalize_routing_urls(value)
 
 
 class DashboardResponse(BaseModel):

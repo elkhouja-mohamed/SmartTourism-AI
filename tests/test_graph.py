@@ -1,5 +1,7 @@
 """Tests d'intégration du graphe LangGraph de l'agent."""
 
+import json
+
 import pytest
 from langchain_core.messages import AIMessage
 
@@ -10,6 +12,9 @@ from ai_agent.nodes import activities as activities_node
 from ai_agent.nodes import restaurants as restaurants_node
 from ai_agent.nodes import tourism_search as tourism_node
 from ai_agent.nodes import trip_planning as planning_node
+from ai_agent.nodes.general import general_node
+from ai_agent.nodes.responder import respond_node
+from ai_agent.nodes.understanding import detect_intent
 from ai_agent.state import Intent
 from tools.models import Place, ToolResult
 
@@ -161,6 +166,130 @@ def test_graph_trip_planning_builds_itinerary(fake_tool_data):
     assert state["budget_report"]["currency"] == "MAD"
     assert "Jour 1" in state["response"]
     assert "Jour 2" in state["response"]
+
+
+def test_trip_response_replaces_empty_llm_day_slots_with_structured_program():
+    class EmptyDayLLM:
+        def invoke(self, messages):
+            return AIMessage(
+                content="#### Jour 1\n- ****Matin** : **\n\n#### Jour 2\n- ****Matin** : **"
+            )
+
+    state = respond_node(
+        {
+            "intent": Intent.TRIP_PLANNING,
+            "query": "Plan de 2 jours à Ouarzazate",
+            "entities": {"destination": "Ouarzazate", "duration_days": 2},
+            "places": [],
+            "program": {
+                "destination": "Ouarzazate",
+                "days": 2,
+                "items": [
+                    {"day": 1, "places": [{"name": "Kasbah Taourirt"}]},
+                    {"day": 2, "places": [{"name": "Musée du Cinéma"}]},
+                ],
+            },
+            "history": [],
+        },
+        {"configurable": {"llm": EmptyDayLLM()}},
+    )
+
+    assert "Kasbah Taourirt" in state["response"]
+    assert "Musée du Cinéma" in state["response"]
+    assert "Matin :" not in state["response"]
+    assert "Découverte culturelle" not in state["response"]
+
+
+def test_trip_response_explains_when_no_verified_program_items_exist():
+    class InventingLLM:
+        def invoke(self, messages):
+            return AIMessage(content="Jour 1 : visite du palais imaginaire")
+
+    state = respond_node(
+        {
+            "intent": Intent.TRIP_PLANNING,
+            "query": "Planifie 2 jours à Ouarzazate",
+            "entities": {"destination": "Ouarzazate", "duration_days": 2},
+            "places": [],
+            "program": {
+                "destination": "Ouarzazate",
+                "days": 2,
+                "items": [{"day": 1, "places": []}, {"day": 2, "places": []}],
+            },
+            "history": [],
+        },
+        {"configurable": {"llm": InventingLLM()}},
+    )
+
+    assert "n’ai pas trouvé" in state["response"]
+    assert "imaginaire" not in state["response"]
+
+
+def test_question_about_existing_day_routes_to_gemini_chat_not_new_planning():
+    query = "Chno kayn f jour 1 ?"
+    detected = detect_intent(
+        {
+            "query": query,
+            "normalized_query": query,
+            "history": [],
+            "entities": {"destination": "Ouarzazate"},
+            "program": {
+                "destination": "Ouarzazate",
+                "days": 2,
+                "items": [{"day": 1, "places": [{"name": "Kasbah Taourirt"}]}],
+            },
+        },
+        {"configurable": {"use_llm": False}},
+    )
+
+    assert detected["intent"] == Intent.GENERAL
+    assert not detected["clarification_needed"]
+
+
+def test_general_chat_uses_gemini_with_plan_and_tavily_context(monkeypatch):
+    from ai_agent.nodes import general as general_node_module
+
+    monkeypatch.setattr(
+        general_node_module,
+        "search_web",
+        lambda query, **kwargs: {
+            "status": "ok",
+            "results": [
+                {
+                    "title": "Tarifs vérifiés du musée",
+                    "url": "https://museum.example/prices",
+                    "content": "Le tarif publié est de 80 MAD.",
+                }
+            ],
+        },
+    )
+
+    class ContextChatLLM:
+        messages = None
+
+        def invoke(self, messages):
+            self.messages = messages
+            return AIMessage(content="Le jour 1 comprend la Kasbah Taourirt.")
+
+    llm = ContextChatLLM()
+    state = general_node(
+        {
+            "query": "Chno kayn f jour 1 ?",
+            "history": [],
+            "entities": {"destination": "Ouarzazate"},
+            "program": {
+                "destination": "Ouarzazate",
+                "days": 2,
+                "items": [{"day": 1, "places": [{"name": "Kasbah Taourirt"}]}],
+            },
+        },
+        {"configurable": {"llm": llm}},
+    )
+
+    assert state["response"].startswith("Le jour 1 comprend la Kasbah Taourirt.")
+    assert "https://museum.example/prices" in state["response"]
+    assert "Kasbah Taourirt" in llm.messages[1][1]
+    assert "80 MAD" in llm.messages[1][1]
 
 
 def test_graph_restaurants_returns_places(fake_tool_data):
@@ -564,7 +693,7 @@ def test_graph_planning_auto_optimizes_over_budget_with_travel_breakdown(
     traceability = validation["price_traceability"]
     assert traceability["reliability_level"] == "medium"
     assert traceability["official_items"] == 0
-    assert traceability["verified_items"] == 2
+    assert traceability["verified_items"] == 0
 
     alternatives = state["budget_alternatives"]
     assert alternatives["needed"] is True
@@ -583,3 +712,124 @@ def test_graph_planning_auto_optimizes_over_budget_with_travel_breakdown(
     )
     assert "Optimisation automatique appliquée" in state["response"]
     assert "déplacements" in state["response"]
+
+
+def test_graph_planning_uses_tavily_prices_for_all_categories_in_budget(
+    monkeypatch,
+):
+    from datetime import UTC, datetime
+
+    from ai_agent.nodes import tool_executor as tool_executor_module
+    from planner import itinerary as itinerary_module
+    from tools import tavily_search
+
+    monkeypatch.setattr(
+        itinerary_module.routing,
+        "route_path",
+        lambda _stops, _mode: [],
+    )
+    retrieved_at = datetime(2026, 12, 21, tzinfo=UTC)
+
+    def make_result(tool_name, name, category, latitude, longitude):
+        return ToolResult(
+            tool=tool_name,
+            destination="Marrakech",
+            retrieved_at=retrieved_at,
+            results=[
+                Place(
+                    name=name,
+                    category=category,
+                    latitude=latitude,
+                    longitude=longitude,
+                    city="Marrakech",
+                    source_url=f"https://www.openstreetmap.org/node/{abs(hash(name)) % 1000}",
+                )
+            ],
+        )
+
+    catalog = {
+        "search_tourist_places": make_result(
+            "search_tourist_places", "Jardin Majorelle", "attraction", 31.641, -8.003
+        ),
+        "search_restaurants": make_result(
+            "search_restaurants", "Chez Ali", "restaurant", 31.630, -7.990
+        ),
+        "search_accommodations": make_result(
+            "search_accommodations", "Riad Yasmine", "hotel", 31.640, -7.995
+        ),
+        "search_activities": make_result(
+            "search_activities", "Cours de cuisine", "activity", 31.645, -7.992
+        ),
+    }
+    for tool_name, result in catalog.items():
+        payload = result.as_dict()
+        monkeypatch.setattr(
+            tool_executor_module,
+            tool_name,
+            lambda destination, _payload=payload, **kwargs: {
+                **json.loads(json.dumps(_payload)),
+                "destination": destination,
+            },
+        )
+
+    def fake_search_web(query, **kwargs):
+        if "chambre par nuit" in query:
+            title, content = "Riad Yasmine tarifs", (
+                "Chambre double au Riad Yasmine : 600 MAD par nuit."
+            )
+        elif "menu, repas" in query:
+            title, content = "Chez Ali menu", (
+                "Menu du jour chez Chez Ali : 80 MAD par personne."
+            )
+        elif "tarif d'entrée" in query:
+            title, content = "Jardin Majorelle billets", (
+                "Billet d'entrée du Jardin Majorelle : 70 MAD."
+            )
+        else:
+            title, content = "Cours de cuisine Marrakech", (
+                "Cours de cuisine : 300 MAD par personne."
+            )
+        return {
+            "status": "ok",
+            "retrieved_at": "2026-12-25T12:00:00+00:00",
+            "results": [
+                {
+                    "title": title,
+                    "url": f"https://web.example/{slug(query)}",
+                    "content": content,
+                }
+            ],
+        }
+
+    def slug(value):
+        return "tarif" if "chambre" in value else "prix"
+
+    monkeypatch.setattr(tavily_search, "search_web", fake_search_web)
+
+    state = run_agent(
+        "Organise un séjour de 1 jour à Marrakech pour 2 adultes",
+        use_llm=False,
+    )
+
+    assert state["intent"] == Intent.TRIP_PLANNING
+    report = state["budget_report"]
+    assert report["known_total"] == 1430.0
+    assert report["estimated_total"] == 1430.0
+    assert report["confirmed_total"] == 0.0
+    assert report["breakdown"] == {
+        "lodging": 600.0,
+        "food": 160.0,
+        "activities": 670.0,
+        "transport": 0.0,
+        "other": 0.0,
+    }
+    assert report["budget_status"] == "unverified"
+    assert len(report["known_items"]) == 4
+    assert all(
+        item["status"] == "estimated"
+        and item["validation_status"] == "single_source_unverified"
+        and item["source_url"].startswith("https://web.example/")
+        and item["retrieved_at"] == "2026-12-25T12:00:00+00:00"
+        and item["price_evidence"]
+        for item in report["known_items"]
+    )

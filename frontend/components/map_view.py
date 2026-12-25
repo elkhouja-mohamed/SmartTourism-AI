@@ -13,6 +13,8 @@ import folium
 import streamlit as st
 from streamlit_folium import st_folium
 
+from tools.routing import normalize_routing_url
+
 # (libellé, couleur, icône FontAwesome)
 CATEGORY_STYLES: dict[str, tuple[str, str, str]] = {
     "culture": ("Culture & patrimoine", "#7c3aed", "university"),
@@ -145,6 +147,7 @@ def _popup_html(place: dict[str, Any], *, day: int | None = None) -> str:
             rows.append(f"<br><b>{label} :</b> {value}")
     source_url = place.get("source_url")
     if source_url:
+        source_url = normalize_routing_url(str(source_url))
         rows.append(
             f"<br><a href='{source_url}' target='_blank' rel='noopener'>"
             "Voir la source</a>"

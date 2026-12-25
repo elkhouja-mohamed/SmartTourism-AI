@@ -222,8 +222,12 @@ def test_day_card_renders_travel_legs_and_provenance_links():
                     "distance_km": 1.2,
                     "duration_minutes": 15.0,
                     "is_estimate": False,
-                    "source_name": "OSRM (OpenStreetMap)",
-                    "source_url": "https://routing.openstreetmap.de/route",
+                    "source_name": "OSRM (OpenStreetMap, foot)",
+                    "source_url": (
+                        "https://www.openstreetmap.org/directions"
+                        "?engine=fossgis_osrm_foot&route="
+                        "31.630000,-8.000000;31.650000,-8.020000"
+                    ),
                 },
                 {
                     "from_name": "Le Jardin",
@@ -246,9 +250,44 @@ def test_day_card_renders_travel_legs_and_provenance_links():
     assert "2,5 km" in html and "1 h 05" in html
     assert "itinerary-travel-kind-calculated" in html
     assert "itinerary-travel-kind-estimated" in html
-    assert 'href="https://routing.openstreetmap.de/route"' in html
+    assert 'href="https://www.openstreetmap.org/directions?engine=fossgis_osrm_foot&amp;route=31.630000,-8.000000;31.650000,-8.020000"' in html
+    assert "routing.openstreetmap.de" not in html
     assert 'href="https://tourisme.gov.ma/jardin"' in html
     assert "Office du Tourisme" in html
+
+
+def test_day_card_converts_legacy_osrm_api_link_to_osm_directions():
+    legacy = (
+        "https://routing.openstreetmap.de/routed-foot/route/v1/foot/"
+        "-8.003000,31.641000;-7.987000,31.632000"
+        "?overview=false&steps=false&alternatives=false"
+    )
+    html = _day_card_html(
+        {
+            "day": 1,
+            "places": [],
+            "travel_legs": [
+                {
+                    "from_name": "Jardin Majorelle",
+                    "to_name": "Médersa Ben Youssef",
+                    "mode": "foot",
+                    "distance_km": 1.2,
+                    "duration_minutes": 15.0,
+                    "is_estimate": False,
+                    "source_name": "OSRM (OpenStreetMap, foot)",
+                    "source_url": legacy,
+                }
+            ],
+        },
+        1,
+    )
+
+    assert (
+        'href="https://www.openstreetmap.org/directions?engine=fossgis_osrm_foot'
+        '&amp;route=31.641000,-8.003000;31.632000,-7.987000"'
+    ) in html
+    assert "routing.openstreetmap.de" not in html
+    assert "/route/v1/" not in html
 
 
 def test_day_card_renders_transport_cost_and_unavailable_status():

@@ -58,9 +58,23 @@ def _safe_url(value: str) -> str | None:
     return value
 
 
+def _normalize_markdown_emphasis(text: str) -> str:
+    """Répare les marqueurs gras irréguliers émis par certains modèles."""
+    normalized = re.sub(r"\*{3,}", "**", text)
+    return re.sub(
+        r"\*\*(?P<label>[^*\n]+)\*\*\s*:\s*\*\*\s*(?=\S)",
+        r"**\g<label>** : ",
+        normalized,
+    )
+
+
 def _format_inline(text: str) -> str:
     """Échappe le HTML puis applique un formatage Markdown minimal et sûr."""
-    escaped = escape(text)
+    # Les réponses générées contiennent parfois des séquences comme
+    # ``****Catégorie** : ** Hôtel``. Ramener les balises étoilées à une
+    # paire cohérente évite d'afficher les astérisques littéralement.
+    normalized = _normalize_markdown_emphasis(text)
+    escaped = escape(normalized)
 
     def _replace_link(match: re.Match[str]) -> str:
         label = match.group(1)
@@ -100,6 +114,7 @@ def _render_notice(match: re.Match[str]) -> str:
 
 def _format_bullet_item(text: str) -> str:
     """Met en valeur le libellé d'un élément « Libellé : valeur »."""
+    text = _normalize_markdown_emphasis(text)
     match = _BULLET_LABEL_RE.match(text)
     if match and _HAS_LETTER_RE.search(match.group("label")):
         label = match.group("label").strip()

@@ -20,6 +20,7 @@ from planner.itinerary import attach_travel_plan, build_itinerary
 from planner.optimizer import optimize_plan
 from planner.validator import validate_budget_report
 from tools.tariffs import enrich_program_with_official_tariffs
+from tools.tavily_search import enrich_program_transport_with_tavily
 
 SEARCH_TOOL_NAMES = {
     "search_tourist_places",
@@ -139,6 +140,24 @@ def _travel_mode_from_constraints(constraints: list[str] | None) -> str | None:
     return None
 
 
+def _transport_preferences(
+    constraints: list[str] | None,
+    *,
+    check_in_date: str | None,
+    check_out_date: str | None,
+    adults: int,
+) -> str:
+    return " ; ".join(
+        str(item)
+        for item in (
+            *(constraints or []),
+            *(filter(None, (check_in_date, check_out_date))),
+            f"{adults} adulte(s)",
+        )
+        if str(item).strip()
+    )
+
+
 def build_program(
     destination: str,
     days: int,
@@ -174,6 +193,15 @@ def build_program(
         check_in_date=check_in_date,
         check_out_date=check_out_date,
         adults=adults,
+    )
+    program = enrich_program_transport_with_tavily(
+        program,
+        preferences=_transport_preferences(
+            constraints,
+            check_in_date=check_in_date,
+            check_out_date=check_out_date,
+            adults=adults,
+        ),
     )
     program["sources"] = _sources_from_program(program)
     return program
@@ -291,21 +319,19 @@ def _apply_modification(
             if not _same_item(previous, place)
         ]
         # Privilégie une option non déjà utilisée ailleurs dans le programme
-        # pour éviter de répéter le même restaurant/hébergement/activité.
+        # (visites, restaurants, hébergements ou activités) pour éviter toute
+        # répétition de lieu et tout trajet en boucle.
         used_items: list[dict[str, Any]] = []
         for item in updated.get("items") or []:
             if not isinstance(item, dict):
                 continue
-            if int(item.get("day") or 0) == day_number:
-                continue
-            if target == "place":
-                used_items.extend(
-                    place
-                    for place in item.get("places") or []
-                    if isinstance(place, dict)
-                )
-            elif target in _TARGET_TO_SLOT:
-                other = item.get(_TARGET_TO_SLOT[target])
+            used_items.extend(
+                place
+                for place in item.get("places") or []
+                if isinstance(place, dict)
+            )
+            for key in _TARGET_TO_SLOT.values():
+                other = item.get(key)
                 if isinstance(other, dict):
                     used_items.append(other)
         fresh_candidates = [
@@ -438,6 +464,19 @@ def _finalize_plan_budget(
     ):
         program = optimization["optimized_program"]
         applied_changes.extend(optimization.get("changes") or [])
+        try:
+            adults = int(program.get("adults") or 1)
+        except (TypeError, ValueError):
+            adults = 1
+        program = enrich_program_transport_with_tavily(
+            program,
+            preferences=_transport_preferences(
+                [],
+                check_in_date=program.get("check_in_date"),
+                check_out_date=program.get("check_out_date"),
+                adults=adults,
+            ),
+        )
         report = _calculate_budget(
             destination,
             days,
@@ -455,6 +494,7 @@ def _finalize_plan_budget(
         )
 
     if applied_changes:
+        program["sources"] = _sources_from_program(program)
         summary = dict(first_optimization)
         summary.update(
             {
@@ -541,6 +581,15 @@ def organize_results_node(state: AgentState) -> dict[str, Any]:
                 check_in_date=updated_program.get("check_in_date"),
                 check_out_date=updated_program.get("check_out_date"),
                 adults=int(updated_program.get("adults") or 1),
+            )
+            updated_program = enrich_program_transport_with_tavily(
+                updated_program,
+                preferences=_transport_preferences(
+                    list(entities.get("constraints") or []),
+                    check_in_date=updated_program.get("check_in_date"),
+                    check_out_date=updated_program.get("check_out_date"),
+                    adults=int(updated_program.get("adults") or 1),
+                ),
             )
             updated_program["sources"] = _sources_from_program(updated_program)
         (

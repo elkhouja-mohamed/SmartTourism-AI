@@ -21,6 +21,7 @@ from ai_agent.nodes import trip_planning as trip_planning_node
 from ai_agent.state import AgentState
 from tools import search_tools
 from tools.budget import calculate_trip_budget
+from tools.tavily_search import enrich_places_with_tavily
 
 # Alias publics conservés pour les intégrations qui remplacent directement un
 # outil dans ce module ; les attributs du module `tools.search_tools` restent
@@ -167,6 +168,10 @@ def _search_items(tool_results: list[dict[str, Any]]) -> list[dict[str, Any]]:
                         "price_source_url",
                         "price_retrieved_at",
                         "price_reliability",
+                        "price_validation_status",
+                        "price_evidence",
+                        "price_unit",
+                        "price_quantity",
                     )
                 }
             )
@@ -246,6 +251,43 @@ def execute_tool_node(state: AgentState) -> dict[str, Any]:
 
     try:
         result = _execute_tool_call(tool, args, previous_results)
+        if tool in SEARCH_TOOL_NAMES and (result.get("results") or []):
+            category = {
+                "search_tourist_places": "tourism",
+                "search_restaurants": "restaurants",
+                "search_accommodations": "accommodations",
+                "search_activities": "activities",
+            }[tool]
+            entities = state.get("entities") or {}
+            preferences = " ; ".join(
+                str(value)
+                for value in (
+                    state.get("query"),
+                    args.get("cuisine"),
+                    ", ".join(str(item) for item in (args.get("interests") or [])),
+                    ", ".join(str(item) for item in (entities.get("constraints") or [])),
+                )
+                if value
+            )
+            try:
+                tavily_result = enrich_places_with_tavily(
+                    result.get("results") or [],
+                    category=category,
+                    destination=destination,
+                    preferences=preferences,
+                    currency=entities.get("currency"),
+                    check_in_date=entities.get("check_in_date"),
+                    check_out_date=entities.get("check_out_date"),
+                    adults=entities.get("adults"),
+                )
+            except Exception as exc:  # noqa: BLE001 - les résultats OSM restent valides
+                logger.warning("Enrichissement Tavily ignoré pour {}: {}", tool, exc)
+                tavily_result = {
+                    "status": "error",
+                    "results": [],
+                    "errors": ["Enrichissement Web indisponible."],
+                }
+            result["tavily_search"] = tavily_result
     except Exception as exc:  # noqa: BLE001 - l'agent ne doit jamais planter
         logger.warning("Échec de l'outil {}: {}", tool, exc)
         result = {
