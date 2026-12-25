@@ -225,7 +225,7 @@ def test_official_json_feed_lookup_returns_traceable_quote(monkeypatch, tmp_path
 
 
 def test_date_aware_feed_supports_estimates_and_authenticated_api(monkeypatch):
-    settings = _install_settings(
+    _install_settings(
         monkeypatch,
         official_tariff_feeds=(
             "https://prices.example/api?city={destination}&in={check_in}"
