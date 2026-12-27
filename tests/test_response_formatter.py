@@ -56,6 +56,16 @@ def test_render_response_html_handles_empty_text():
     assert render_response_html("   \n\n  ") == ""
 
 
+def test_render_response_html_styles_notes_in_supported_languages():
+    for text in (
+        "À noter : certains tarifs restent à confirmer.",
+        "Note: some prices still need confirmation.",
+        "ملاحظة: يجب تأكيد بعض الأسعار.",
+    ):
+        html = render_response_html(text)
+        assert 'class="resp-notice resp-notice-info"' in html
+
+
 SAMPLE_TEXT_PLAN = (
     "Voici votre programme de séjour de 3 jours à Mohammedia, établi selon "
     "les lieux disponibles.\n\n"

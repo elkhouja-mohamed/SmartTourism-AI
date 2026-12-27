@@ -316,6 +316,10 @@ def test_empty_agent_response_uses_non_empty_fallback(
     assert response.status_code == 201
     assert response.json()["assistant_message"]["content"].strip()
     assert "reformuler" in response.json()["assistant_message"]["content"]
+    assert (
+        response.json()["agent"]["response"]
+        == response.json()["assistant_message"]["content"]
+    )
 
 
 def test_message_validation_and_conversation_deletion(conversation_env):
@@ -406,7 +410,8 @@ def test_conversation_messages_use_persistent_thread_memory(
     assert planning.status_code == 201
     planning_data = planning.json()
     assert planning_data["agent"]["intent"] == "trip_planning"
-    assert "Jour 1" in planning_data["assistant_message"]["content"]
+    assert "Planification" in planning_data["assistant_message"]["content"]
+    assert "Jour 1" not in planning_data["assistant_message"]["content"]
 
     with session_scope(factory) as session:
         alice_id = session.scalar(

@@ -733,6 +733,37 @@ _CSS = """
         font-weight: 600;
         letter-spacing: 0.015em;
     }
+    .assistant-plan-handoff {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        padding: 0.2rem 0;
+    }
+    .assistant-plan-handoff-icon {
+        display: inline-flex;
+        flex: 0 0 2.35rem;
+        width: 2.35rem;
+        height: 2.35rem;
+        align-items: center;
+        justify-content: center;
+        border-radius: 0.8rem;
+        background: #e8f5f2;
+        color: #0f766e;
+    }
+    .assistant-plan-handoff > div {
+        display: flex;
+        flex-direction: column;
+        gap: 0.18rem;
+    }
+    .assistant-plan-handoff strong {
+        color: #123f3d;
+        font-size: 0.9rem;
+    }
+    .assistant-plan-handoff span:not(.assistant-plan-handoff-icon) {
+        color: #617775;
+        font-size: 0.82rem;
+        line-height: 1.45;
+    }
     /* Contenu structuré des réponses de l'agent */
     .resp-content {
         display: flex;

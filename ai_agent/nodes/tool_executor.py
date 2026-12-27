@@ -21,7 +21,7 @@ from ai_agent.nodes import trip_planning as trip_planning_node
 from ai_agent.state import AgentState
 from tools import search_tools
 from tools.budget import calculate_trip_budget
-from tools.tavily_search import enrich_places_with_tavily
+from tools.tavily_search import enrich_places_with_tavily, search_web
 
 # Alias publics conservés pour les intégrations qui remplacent directement un
 # outil dans ce module ; les attributs du module `tools.search_tools` restent
@@ -51,6 +51,29 @@ SEARCH_TOOL_NAMES = {
     "search_restaurants",
     "search_accommodations",
     "search_activities",
+}
+
+_WEB_FALLBACK_TOPICS = {
+    "search_tourist_places": {
+        "fr": "lieux touristiques, monuments et attractions à visiter",
+        "en": "tourist places, landmarks, and attractions to visit",
+        "ar": "الأماكن السياحية والمعالم والأنشطة التي يمكن زيارتها",
+    },
+    "search_restaurants": {
+        "fr": "restaurants, cafés et spécialités locales",
+        "en": "restaurants, cafes, and local food",
+        "ar": "المطاعم والمقاهي والأطباق المحلية",
+    },
+    "search_accommodations": {
+        "fr": "hébergements et hôtels",
+        "en": "accommodation and hotels",
+        "ar": "أماكن الإقامة والفنادق",
+    },
+    "search_activities": {
+        "fr": "activités touristiques et loisirs",
+        "en": "tourist activities and things to do",
+        "ar": "الأنشطة السياحية والترفيهية",
+    },
 }
 
 # Références d'origine conservées pour rester compatible avec les tests ou
@@ -229,6 +252,39 @@ def _execute_tool_call(
     raise ValueError(f"Outil inconnu : {tool!r}")
 
 
+def _web_fallback_query(
+    tool: str,
+    destination: str,
+    state: AgentState,
+) -> str:
+    language = str(state.get("language") or "fr")
+    topics = _WEB_FALLBACK_TOPICS[tool]
+    locale = "ar" if language == "darija" else language
+    topic = topics.get(locale, topics["fr"])
+    query = str(state.get("query") or "").strip()
+    source_hint = {
+        "en": "Prefer official tourism boards and primary sources",
+        "ar": "يفضل استخدام المواقع الرسمية والمصادر الأساسية",
+    }.get(
+        locale,
+        "Privilégier les offices de tourisme et les sources officielles",
+    )
+    if language == "en":
+        return (
+            f"{topic} in {destination}, Morocco. User request and preferences: "
+            f"{query[:400]}. {source_hint}."
+        )
+    if locale == "ar":
+        return (
+            f"{topic} في {destination}، المغرب. طلب المستخدم وتفضيلاته: "
+            f"{query[:400]}. {source_hint}."
+        )
+    return (
+        f"{topic} à {destination}, Maroc. "
+        f"Demande et préférences : {query[:400]}. {source_hint}."
+    )
+
+
 def execute_tool_node(state: AgentState) -> dict[str, Any]:
     """Exécute le prochain outil en attente et accumule son résultat."""
     calls = [dict(call) for call in (state.get("tool_calls") or [])]
@@ -251,7 +307,21 @@ def execute_tool_node(state: AgentState) -> dict[str, Any]:
 
     try:
         result = _execute_tool_call(tool, args, previous_results)
-        if tool in SEARCH_TOOL_NAMES and (result.get("results") or []):
+    except Exception as exc:  # noqa: BLE001 - l'agent ne doit jamais planter
+        logger.warning("Échec de l'outil {}: {}", tool, exc)
+        result = {
+            "tool": tool,
+            "destination": destination,
+            "retrieved_at": datetime.now(UTC).isoformat(),
+            "status": "error",
+            "count": 0,
+            "results": [],
+            "sources": [],
+            "errors": [str(exc)],
+        }
+
+    if tool in SEARCH_TOOL_NAMES:
+        if result.get("results"):
             category = {
                 "search_tourist_places": "tourism",
                 "search_restaurants": "restaurants",
@@ -264,8 +334,13 @@ def execute_tool_node(state: AgentState) -> dict[str, Any]:
                 for value in (
                     state.get("query"),
                     args.get("cuisine"),
-                    ", ".join(str(item) for item in (args.get("interests") or [])),
-                    ", ".join(str(item) for item in (entities.get("constraints") or [])),
+                    ", ".join(
+                        str(item) for item in (args.get("interests") or [])
+                    ),
+                    ", ".join(
+                        str(item)
+                        for item in (entities.get("constraints") or [])
+                    ),
                 )
                 if value
             )
@@ -281,25 +356,38 @@ def execute_tool_node(state: AgentState) -> dict[str, Any]:
                     adults=entities.get("adults"),
                 )
             except Exception as exc:  # noqa: BLE001 - les résultats OSM restent valides
-                logger.warning("Enrichissement Tavily ignoré pour {}: {}", tool, exc)
+                logger.warning(
+                    "Enrichissement Tavily ignoré pour {}: {}",
+                    tool,
+                    exc,
+                )
                 tavily_result = {
                     "status": "error",
                     "results": [],
                     "errors": ["Enrichissement Web indisponible."],
                 }
             result["tavily_search"] = tavily_result
-    except Exception as exc:  # noqa: BLE001 - l'agent ne doit jamais planter
-        logger.warning("Échec de l'outil {}: {}", tool, exc)
-        result = {
-            "tool": tool,
-            "destination": destination,
-            "retrieved_at": datetime.now(UTC).isoformat(),
-            "status": "error",
-            "count": 0,
-            "results": [],
-            "sources": [],
-            "errors": [str(exc)],
-        }
+        else:
+            web_query = _web_fallback_query(tool, destination, state)
+            try:
+                tavily_result = search_web(web_query, max_results=6)
+            except Exception as exc:  # noqa: BLE001 - le résultat local reste disponible
+                logger.warning(
+                    "Recherche Web de repli indisponible pour {}: {}",
+                    tool,
+                    exc,
+                )
+                tavily_result = {
+                    "status": "error",
+                    "query": web_query,
+                    "results": [],
+                    "errors": ["Recherche Web de repli indisponible."],
+                }
+            result["tavily_search"] = tavily_result
+            result["web_fallback"] = {
+                "provider": "Tavily",
+                "query": web_query,
+            }
 
     calls[pending_index]["status"] = "done"
     calls[pending_index]["result_status"] = result.get("status", "ok")
@@ -316,6 +404,11 @@ def execute_tool_node(state: AgentState) -> dict[str, Any]:
         errors = result.get("errors") or []
         if result.get("status") == "error" and errors:
             step += f" — {errors[0]}"
+        if result.get("web_fallback"):
+            web_count = len(
+                (result.get("tavily_search") or {}).get("results") or []
+            )
+            step += f" — recherche Web Tavily: {web_count} résultat(s)"
     else:
         step = f"Outil {tool} exécuté (statut: {result.get('status', 'ok')})"
         errors = result.get("errors") or []

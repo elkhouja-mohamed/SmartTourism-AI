@@ -201,6 +201,23 @@ def test_ask_agent_rejects_empty_or_blank_query():
     assert client.post("/api/agent/ask", json={"query": "   "}).status_code == 422
 
 
+def test_ask_agent_returns_non_empty_fallback_for_empty_llm_response(monkeypatch):
+    monkeypatch.setattr(
+        routes_agent,
+        "run_agent",
+        lambda query: {
+            "query": query,
+            "intent": Intent.GENERAL,
+            "response": "  ",
+        },
+    )
+
+    response = client.post("/api/agent/ask", json={"query": "Bonjour"})
+
+    assert response.status_code == 200
+    assert "reformuler" in response.json()["response"].lower()
+
+
 def test_ask_agent_handles_internal_error(monkeypatch):
     def broken_run_agent(query):
         raise RuntimeError("Erreur simulée")

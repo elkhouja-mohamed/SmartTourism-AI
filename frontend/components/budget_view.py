@@ -107,8 +107,8 @@ def render_budget_summary(
         else reference_total
     )
     remaining_value = (
-        budget - approximate_total
-        if budget is not None and approximate_total is not None
+        budget - pedagogical_total
+        if budget is not None and pedagogical_total is not None
         else remaining
     )
     remaining_is_estimate = (

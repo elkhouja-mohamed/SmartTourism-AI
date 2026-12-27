@@ -214,6 +214,7 @@ _STOP_DESTINATIONS = {
 }
 
 _DESTINATION_STOPWORDS = _STOP_DESTINATIONS | {
+    "qu'elle", "qu’elle",
     "avec", "pour", "par", "sur", "sous", "sans", "dans", "chez", "vers",
     "entre", "depuis", "pendant", "durant", "jusqu", "et", "ou", "mais",
     "puis", "donc", "car", "si", "ne", "pas", "plus", "moins", "tres",
@@ -310,23 +311,36 @@ def extract_destination_from_query(query: str) -> str | None:
         return None
 
     # 1. Noms propres capitalisés après une préposition de lieu.
-    dest_match = re.search(
-        r"\b(?:destination|depuis|dans|vers|aux|pour|au|en|à|a)\s+"
-        r"([A-ZÀ-Ý][\wÀ-ÿ'’-]+(?:\s+[A-ZÀ-Ý][\wÀ-ÿ'’-]+)*)",
-        query,
+    dest_pattern = (
+        r"\b(?:destination|depuis|dans|vers|aux|pour|au|en|à|a|de)\s+"
+        r"([A-ZÀ-Ý][\wÀ-ÿ'’-]+(?:\s+[A-ZÀ-Ý][\wÀ-ÿ'’-]+)*)"
     )
-    if dest_match:
+    for dest_match in re.finditer(dest_pattern, query):
         candidate = _clean_destination_value(dest_match.group(1))
-        if candidate and _normalize(candidate) not in _STOP_DESTINATIONS:
+        candidate_words = _normalize(candidate or "").split()
+        if (
+            candidate
+            and _normalize(candidate) not in _STOP_DESTINATIONS
+            and (
+                not candidate_words
+                or candidate_words[0] not in {"qu'elle", "qu’elle"}
+            )
+        ):
             return candidate
 
     # 2. Noms en minuscules ou partiellement capitalisés après préposition.
-    lower_match = re.search(
-        r"\b(?:destination|depuis|dans|vers|aux|pour|au|en|à|a)\s+(.+)",
-        query,
-        flags=re.IGNORECASE,
+    lower_pattern = (
+        r"(?=\b(?:destination|depuis|dans|vers|aux|pour|au|en|à|a|de)\s+(.+))"
     )
-    if lower_match:
+    for lower_match in reversed(
+        list(
+            re.finditer(
+                lower_pattern,
+                query,
+                flags=re.IGNORECASE,
+            )
+        )
+    ):
         candidate = _destination_from_candidate(lower_match.group(1))
         if candidate:
             return candidate
@@ -499,8 +513,35 @@ Si la demande actuelle fait référence au contexte précédent (par exemple
 « et pour 2 jours ? » ou « où manger là-bas ? »), utilise l'historique pour
 résoudre la destination, la durée ou le budget implicites, sans inventer
 d'informations absentes de la conversation.
-Réponds uniquement avec le schéma structuré demandé, en français pour `reasoning`.
+Comprends le français, l'arabe et la Darija marocaine, y compris la Darija
+écrite en alphabet latin. Réponds uniquement avec le schéma structuré demandé,
+en français pour `reasoning`.
 """
+
+_SIMPLE_GREETINGS = {
+    "bonjour",
+    "bonjours",
+    "bonsoir",
+    "bonsoirs",
+    "salut",
+    "coucou",
+    "hello",
+    "hi",
+    "salam",
+    "salam alaykoum",
+    "salam alikoum",
+    "السلام عليكم",
+    "مرحبا",
+    "bonjour comment ca va",
+    "salut comment ca va",
+    "hello how are you",
+}
+
+
+def is_simple_greeting(query: str) -> bool:
+    """Évite une analyse LLM pour les salutations sans demande touristique."""
+    normalized = _normalize(query).strip(" \t\r\n.,!?؟;:")
+    return normalized in _SIMPLE_GREETINGS
 
 
 def _merge_entities(primary: QueryEntities, fallback: QueryEntities) -> QueryEntities:
@@ -626,8 +667,9 @@ def analyze_query(
 ) -> IntentAnalysis:
     """Analyse complète d'une demande (intention + entités).
 
-    Le LLM est utilisé lorsqu'il est disponible ; en cas d'erreur ou si la clé
-    est absente, l'analyse par règles prend automatiquement le relais.
+    Le LLM est réservé aux demandes ambiguës lorsqu'il est disponible ; les
+    salutations et les intentions reconnues avec confiance restent déterministes.
+    En cas d'erreur ou si la clé est absente, les règles prennent le relais.
     L'historique permet de résoudre les références aux messages précédents.
     """
     history = sanitize_history(history)
@@ -637,6 +679,11 @@ def analyze_query(
     )
 
     if not use_llm:
+        return rule_analysis
+
+    if llm is None and (
+        is_simple_greeting(query) or rule_analysis.confidence >= 0.8
+    ):
         return rule_analysis
 
     if llm is None:

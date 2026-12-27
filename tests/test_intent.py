@@ -10,6 +10,7 @@ from ai_agent.intent import (
     extract_destination_from_query,
     extract_entities_from_rules,
 )
+from ai_agent.nodes.understanding import detect_language
 from ai_agent.state import Intent
 
 
@@ -128,6 +129,15 @@ def test_rules_follow_up_questions_do_not_invent_a_destination():
         assert extract_destination_from_query(query) is None, query
 
 
+def test_destination_extraction_skips_introductory_clause():
+    for query in (
+        "Pour qu’elle soit connue de Ouarzazate",
+        "Pour Qu’elle Soit Connue de Ouarzazate",
+        "pour qu'elle soit connue de ouarzazate",
+    ):
+        assert extract_destination_from_query(query) == "Ouarzazate"
+
+
 def test_rules_follow_up_keeps_previous_destination_from_history():
     analysis = analyze_query(
         "Donne-moi plus de détails sur le premier",
@@ -148,6 +158,34 @@ def test_analyze_query_falls_back_when_llm_errors():
     assert analysis.intent == Intent.RESTAURANTS
     assert analysis.source == "rules"
     assert analysis.entities.destination == "Lyon"
+
+
+def test_analyze_query_skips_gemini_for_clear_rules_and_greetings(monkeypatch):
+    from ai_agent import intent as intent_module
+
+    monkeypatch.setattr(intent_module, "llm_is_configured", lambda: True)
+
+    def unexpected_llm_call(**kwargs):
+        raise AssertionError("Gemini should not classify a clear request")
+
+    monkeypatch.setattr(intent_module, "get_llm", unexpected_llm_call)
+
+    planning = analyze_query("Planifie un séjour de 3 jours à Marrakech")
+    greeting = analyze_query("Bonjour !")
+
+    assert planning.intent == Intent.TRIP_PLANNING
+    assert planning.source == "rules"
+    assert planning.entities.destination == "Marrakech"
+    assert greeting.intent == Intent.GENERAL
+    assert greeting.source == "rules"
+
+
+def test_detect_language_handles_french_english_arabic_and_darija():
+    assert detect_language("Bonjour, que visiter à Rabat ?") == "fr"
+    assert detect_language("Where should I eat in Rabat?") == "en"
+    assert detect_language("أين يمكنني زيارة المتاحف؟") == "ar"
+    assert detect_language("شنو كاين فمراكش؟") == "darija"
+    assert detect_language("Chno kayn f Marrakech?") == "darija"
 
 
 def test_rules_detect_all_supported_currencies():

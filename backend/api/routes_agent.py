@@ -10,6 +10,7 @@ from backend.api.agent_turn import (
     build_agent_response,
     build_message_details,
     intent_value,
+    response_text,
 )
 from backend.api.dependencies import DbSession, OptionalCurrentUser
 from backend.core.errors import INTERNAL_ERROR_DETAIL
@@ -86,10 +87,11 @@ def ask_agent(
         ) from exc
 
     intent = intent_value(state)
+    agent_response = build_agent_response(state, query=query)
     entities = state.get("entities") or {}
     if not isinstance(entities, dict):
         entities = {}
-    response_text = str(state.get("response") or "")
+    answer = response_text(state)
     destination = entities.get("destination")
 
     if current_user is not None:
@@ -100,7 +102,7 @@ def ask_agent(
                     db,
                     conversation,
                     role="assistant",
-                    content=response_text,
+                    content=answer,
                     details=build_message_details(state, thread_id=thread_id),
                 )
             add_history_entry(
@@ -108,7 +110,7 @@ def ask_agent(
                 user_id=current_user.id,
                 activity_type=intent,
                 request=query,
-                response=response_text,
+                response=answer,
                 destination=destination if isinstance(destination, str) else None,
             )
             db.commit()
@@ -116,7 +118,7 @@ def ask_agent(
             db.rollback()
             logger.warning("Historique non enregistré: {}", exc)
 
-    return build_agent_response(state, query=query)
+    return agent_response
 
 
 @router.get(

@@ -398,6 +398,96 @@ def test_agent_sources_are_hidden_in_popover_and_inline_block_removed():
     )
 
 
+def test_planning_answer_links_to_plan_without_repeating_itinerary():
+    conversation = {
+        "id": 17,
+        "title": "Séjour à Marrakech",
+        "created_at": "2026-12-21T10:00:00",
+        "updated_at": "2026-12-21T10:00:00",
+    }
+    program = {
+        "destination": "Marrakech",
+        "days": 2,
+        "items": [
+            {"day": 1, "places": [{"name": "Jardin Majorelle"}]},
+            {"day": 2, "places": [{"name": "Palais Bahia"}]},
+        ],
+    }
+    messages = [
+        {
+            "id": 1,
+            "role": "user",
+            "content": "Planifie 2 jours à Marrakech",
+            "details": None,
+            "created_at": "2026-12-21T10:00:00",
+        },
+        {
+            "id": 2,
+            "role": "assistant",
+            "content": (
+                "Votre séjour de 2 jours à Marrakech est prêt. Retrouvez "
+                "l’itinéraire détaillé dans Planification."
+            ),
+            "details": {
+                "intent": "trip_planning",
+                "program": program,
+                "places": [{"name": "Jardin Majorelle"}],
+                "budget_report": {"currency": "MAD"},
+                "entities": {"destination": "Marrakech"},
+            },
+            "created_at": "2026-12-21T10:00:01",
+        },
+    ]
+    app = AppTest.from_file(APP_PATH)
+    app.session_state["auth_token"] = "fake-token"
+    app.session_state["conversation_id"] = conversation["id"]
+    with (
+        patch("frontend.api_client.me", return_value=USER),
+        patch("frontend.api_client.get_conversations", return_value=[conversation]),
+        patch(
+            "frontend.api_client.get_conversation",
+            return_value={**conversation, "messages": messages},
+        ),
+        patch(
+            "frontend.api_client.get_latest_plan",
+            side_effect=AssertionError("The message plan should be used directly"),
+        ),
+    ):
+        app.run(timeout=20)
+        assert not app.exception
+        markdown_values = [item.value for item in app.markdown]
+        assert any(
+            "Planification" in value
+            and "resp-paragraph" in value
+            for value in markdown_values
+        )
+        assert not any(
+            "chat-place-content" in value and "Jardin Majorelle" in value
+            for value in markdown_values
+        )
+        assert not any(
+            expander.label in {
+                "Carte interactive",
+                "Itinéraire jour par jour",
+                "Budget du séjour",
+            }
+            for expander in app.expander
+        )
+
+        next(
+            button for button in app.button
+            if button.label == "Ouvrir Planification"
+        ).click().run(timeout=20)
+
+    assert not app.exception
+    assert app.session_state["nav"] == "planning"
+    assert app.session_state["last_plan"]["program"] == program
+    assert any(
+        "Votre itinéraire à Marrakech" in item.value
+        for item in app.markdown
+    )
+
+
 def test_conversation_suggestion_and_sidebar_actions():
     state = {"conversation": None, "messages": []}
 
@@ -702,6 +792,10 @@ def test_planning_page_submits_form_and_renders_itinerary_and_budget():
             "frontend.api_client.plan_trip",
             return_value=SAMPLE_PLAN_RESPONSE,
         ) as plan_mock,
+        patch(
+            "frontend.api_client.get_conversation",
+            return_value={"messages": []},
+        ),
         patch("frontend.components.map_view.st_folium") as folium_mock,
     ):
         at = _run_app_with_nav("planning")
@@ -893,6 +987,10 @@ def test_budget_page_displays_category_breakdown_amounts_and_percentages():
                 "created_at": "2026-12-21T10:00:00",
             },
         ),
+        patch(
+            "frontend.api_client.get_conversation",
+            return_value={"messages": []},
+        ),
         patch("frontend.components.map_view.st_folium"),
     ):
         at = _run_app_with_nav("planning")
@@ -1068,6 +1166,10 @@ def test_planning_page_renders_structured_itinerary_cards():
                 "created_at": "2026-12-21T10:00:00",
             },
         ),
+        patch(
+            "frontend.api_client.get_conversation",
+            return_value={"messages": []},
+        ),
         patch("frontend.components.map_view.st_folium"),
     ):
         at = _run_app_with_nav("planning")
@@ -1139,6 +1241,10 @@ def test_budget_open_itinerary_navigates_to_planning():
                 "entities": {"destination": "Marrakech"},
                 "created_at": "2026-12-21T10:00:00",
             },
+        ),
+        patch(
+            "frontend.api_client.get_conversation",
+            return_value={"messages": []},
         ),
         patch("frontend.components.map_view.st_folium"),
     ):
@@ -1256,6 +1362,10 @@ def test_planning_page_renders_travel_and_optimization_feedback():
                 "entities": {"destination": "Marrakech"},
                 "created_at": "2026-12-21T10:00:00",
             },
+        ),
+        patch(
+            "frontend.api_client.get_conversation",
+            return_value={"messages": []},
         ),
         patch("frontend.components.map_view.st_folium"),
     ):

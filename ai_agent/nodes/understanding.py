@@ -8,8 +8,10 @@ from langchain_core.runnables import RunnableConfig
 from ai_agent.intent import (
     QueryEntities,
     analyze_query,
+    classify_intent_by_rules,
     detect_itinerary_modification,
     entity_dict,
+    is_simple_greeting,
 )
 from ai_agent.nodes.helpers import get_llm_from_config
 from ai_agent.state import AgentState, Intent
@@ -184,13 +186,46 @@ _ENGLISH_MARKERS = {
     "i", "want", "to", "visit", "what", "where", "with", "for", "the",
     "things", "trip", "how", "much", "best", "in",
 }
+_DARIJA_LATIN_MARKERS = {
+    "3afak",
+    "bghit",
+    "bghiti",
+    "bghina",
+    "ch7al",
+    "chno",
+    "chnou",
+    "dyal",
+    "fin",
+    "kayn",
+    "kayna",
+    "kifach",
+    "mzyan",
+    "wach",
+}
+_DARIJA_ARABIC_MARKERS = {
+    "بغيت",
+    "بغيتي",
+    "بغينا",
+    "شنو",
+    "شحال",
+    "فين",
+    "كيفاش",
+    "واش",
+    "كاين",
+    "كاينة",
+    "عافاك",
+    "ديال",
+}
 
 
 def detect_language(query: str) -> str:
-    """Détection simple de langue (fr, en, ar)."""
-    if re.search(r"[\u0600-\u06FF]", query):
-        return "ar"
+    """Détecte le français, l'anglais, l'arabe ou la Darija marocaine."""
+    arabic_tokens = set(re.findall(r"[\u0600-\u06FF]+", query.lower()))
+    if arabic_tokens:
+        return "darija" if arabic_tokens & _DARIJA_ARABIC_MARKERS else "ar"
     tokens = set(re.findall(r"[a-zà-ÿ']+", query.lower()))
+    if tokens & _DARIJA_LATIN_MARKERS:
+        return "darija"
     french_hits = len(tokens & _FRENCH_MARKERS)
     english_hits = len(tokens & _ENGLISH_MARKERS)
     if english_hits > french_hits:
@@ -218,11 +253,23 @@ def detect_intent(
     """Analyse l'intention, résout le contexte et détecte les modifications."""
     configurable = (config or {}).get("configurable", {})
     use_llm = configurable.get("use_llm", True)
-    llm = get_llm_from_config(config)
+    query = state.get("normalized_query") or state.get("query") or ""
+    program = state.get("program")
+    has_current_plan_context = (
+        isinstance(program, dict) and _is_question_about_current_plan(query)
+    )
+    has_injected_llm = configurable.get("llm") is not None
+    has_clear_rule_intent = classify_intent_by_rules(query).confidence >= 0.8
+    if (
+        is_simple_greeting(query)
+        or has_current_plan_context
+        or (has_clear_rule_intent and not has_injected_llm)
+    ):
+        use_llm = False
+    llm = get_llm_from_config(config) if use_llm else None
     if llm is None:
         use_llm = False
 
-    query = state.get("normalized_query") or state.get("query") or ""
     analysis = analyze_query(
         query,
         llm=llm,
@@ -230,7 +277,6 @@ def detect_intent(
         history=state.get("history") or [],
     )
 
-    program = state.get("program")
     previous = _previous_entities(state)
     merged = _merge_with_conversation_context(
         analysis.entities,

@@ -81,8 +81,8 @@ def test_threaded_planning_persists_program_and_modification(fake_tools):
         assert day["activity"]
     assert first["budget_report"]["budget_status"] == "unverified"
     assert first["budget_report"]["indicative_status"] is None
-    assert "Jour 1" in first["response"]
-    assert "MAD" in first["response"]
+    assert "Planification" in first["response"]
+    assert "Jour 1" not in first["response"]
     assert has_checkpoint(saver, user_id=1, conversation_id=10)
 
     # Deuxième tour sans historique explicite : le programme vient du checkpoint.
@@ -114,6 +114,8 @@ def test_threaded_planning_persists_program_and_modification(fake_tools):
     assert second["program"]["items"][0]["restaurant"]["name"] == "Chez Ali"
     assert second["program"]["items"][2]["restaurant"]["name"] == "Le Jardin"
     assert "J'ai remplacé le restaurant du jour 2" in second["response"]
+    assert "Planification" in second["response"]
+    assert "Jour 1" not in second["response"]
     # Les trajets et le budget sont recalculés après la modification.
     assert second["program"]["travel_mode"] == "foot"
     assert second["program"]["travel_summary"]["leg_count"] > 0

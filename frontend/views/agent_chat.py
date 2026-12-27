@@ -463,7 +463,14 @@ def _render_details_popover(details: dict[str, Any], *, key: str) -> None:
         )
 
 
-def _render_structured_extras(details: dict[str, Any], *, key: str) -> None:
+def _render_structured_extras(
+    details: dict[str, Any],
+    *,
+    key: str,
+    include_program: bool = True,
+    include_budget: bool = True,
+    include_places_map: bool = True,
+) -> None:
     """Affiche carte, itinéraire et budget lorsqu'ils sont présents."""
     places = details.get("places") or []
     program = details.get("program")
@@ -474,18 +481,22 @@ def _render_structured_extras(details: dict[str, Any], *, key: str) -> None:
         and place.get("longitude") is not None
         for place in places
     )
-    if isinstance(program, dict) or has_geodata:
+    if (include_program and isinstance(program, dict)) or (
+        include_places_map and has_geodata
+    ):
         with st.expander(
             "Carte interactive",
             key=f"chat_map_expander_{key}",
         ):
             render_map(
                 places if isinstance(places, list) else [],
-                program if isinstance(program, dict) else None,
+                program
+                if include_program and isinstance(program, dict)
+                else None,
                 key=f"chat_map_{key}",
                 height=380,
             )
-    if isinstance(program, dict) and program.get("items"):
+    if include_program and isinstance(program, dict) and program.get("items"):
         with st.expander(
             "Itinéraire jour par jour",
             key=f"chat_itinerary_expander_{key}",
@@ -494,7 +505,7 @@ def _render_structured_extras(details: dict[str, Any], *, key: str) -> None:
                 program,
                 source_key=f"chat_itinerary_sources_{key}",
             )
-    if isinstance(budget_report, dict) and budget_report:
+    if include_budget and isinstance(budget_report, dict) and budget_report:
         with st.expander(
             "Budget du séjour",
             key=f"chat_budget_expander_{key}",
@@ -503,6 +514,30 @@ def _render_structured_extras(details: dict[str, Any], *, key: str) -> None:
                 budget_report,
                 detail_key=f"chat_budget_detail_{key}",
             )
+
+
+def _open_plan_from_message(details: dict[str, Any]) -> None:
+    """Ouvre dans Planification le programme attaché au message courant."""
+    program = details.get("program")
+    if not isinstance(program, dict):
+        return
+    entities = details.get("entities")
+    entities = entities if isinstance(entities, dict) else {}
+    destination = program.get("destination") or entities.get("destination")
+    st.session_state["last_plan"] = {
+        "conversation_id": st.session_state.get("conversation_id"),
+        "title": f"Itinéraire à {destination}" if destination else "Itinéraire",
+        "program": program,
+        "budget_report": details.get("budget_report"),
+        "budget_validation": details.get("budget_validation"),
+        "budget_alternatives": details.get("budget_alternatives"),
+        "places": details.get("places") or [],
+        "steps": details.get("steps") or [],
+        "response": "",
+        "entities": entities,
+    }
+    st.session_state["pending_nav"] = "planning"
+    st.rerun()
 
 
 def _render_message(
@@ -526,7 +561,24 @@ def _render_message(
         details = raw_details if isinstance(raw_details, dict) else {}
         body, inline_sources = _split_inline_sources(content)
         places = details.get("places") or []
-        if show_place_cards and isinstance(places, list) and places:
+        intent = str(details.get("intent") or "")
+        program = details.get("program")
+        has_saved_program = (
+            isinstance(program, dict) and bool(program.get("items"))
+        )
+        is_trip_planning_result = (
+            has_saved_program and intent == "trip_planning"
+        )
+        place_search = intent in {
+            "tourism_search",
+            "restaurants",
+            "accommodations",
+            "activities",
+        }
+        display_place_cards = show_place_cards and (
+            not has_saved_program or place_search
+        )
+        if display_place_cards and isinstance(places, list) and places:
             body = _without_card_repetitions(body, places)
         sources = _collect_sources(details, inline_sources)
         message_id = message.get("id")
@@ -538,7 +590,7 @@ def _render_message(
                 f'<div class="resp-content">{render_response_html(body)}</div>',
                 unsafe_allow_html=True,
             )
-        if show_place_cards and isinstance(places, list) and places:
+        if display_place_cards and isinstance(places, list) and places:
             _render_place_cards(places)
         elif not content.strip():
             st.warning("La réponse de l'agent est vide.")
@@ -557,8 +609,35 @@ def _render_message(
                     _render_details_popover(details, key=f"details_{message_key}")
                 if body.strip():
                     copy_button(body, key=f"copy_message_{message_key}")
-        if show_structured_extras:
-            _render_structured_extras(details, key=message_key)
+        if show_structured_extras and not is_trip_planning_result:
+            _render_structured_extras(
+                details,
+                key=message_key,
+                include_program=not has_saved_program,
+                include_budget=not has_saved_program or intent == "budget",
+                include_places_map=not has_saved_program or place_search,
+            )
+        if is_trip_planning_result and show_structured_extras:
+            with st.container(
+                border=True,
+                key=f"plan_handoff_{message_key}",
+            ):
+                st.markdown(
+                    '<div class="assistant-plan-handoff">'
+                    f'<span class="assistant-plan-handoff-icon">'
+                    f'{lucide_icon("route", size=18)}</span>'
+                    '<div><strong>Programme complet dans Planification</strong>'
+                    '<span>Itinéraire, carte et budget regroupés au même endroit.</span>'
+                    '</div></div>',
+                    unsafe_allow_html=True,
+                )
+                if st.button(
+                    "Ouvrir Planification",
+                    key=f"open_plan_{message_key}",
+                    type="secondary",
+                    icon=":material/arrow_forward:",
+                ):
+                    _open_plan_from_message(details)
 
 
 def _render_welcome() -> None:

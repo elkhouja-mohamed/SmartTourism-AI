@@ -39,6 +39,21 @@ def get_llm_from_config(config: dict[str, Any] | None) -> BaseChatModel | None:
         return None
 
 
+def response_language_instruction(language: str) -> str:
+    """Construit une consigne explicite de langue pour la réponse utilisateur."""
+    instructions = {
+        "fr": "français",
+        "en": "anglais",
+        "ar": "arabe",
+    }
+    if language == "darija":
+        return "Réponds uniquement en darija marocaine."
+    return (
+        "Réponds uniquement en "
+        f"{instructions.get(language, 'la langue utilisée par l’utilisateur')}."
+    )
+
+
 def invoke_llm_text(
     llm: BaseChatModel | None,
     system_prompt: str,
@@ -118,13 +133,69 @@ _CATEGORY_LABELS: dict[str, tuple[str, str]] = {
 }
 
 _UNKNOWN_CATEGORY_LABELS = ("lieu touristique", "tourist place")
+_ARABIC_CATEGORY_LABELS = {
+    "museum": "متحف",
+    "attraction": "معلم سياحي",
+    "monument": "نصب تذكاري",
+    "memorial": "نصب تذكاري",
+    "historic": "موقع تاريخي",
+    "castle": "قلعة",
+    "fort": "حصن",
+    "archaeological_site": "موقع أثري",
+    "ruins": "أطلال",
+    "viewpoint": "نقطة مشاهدة",
+    "garden": "حديقة",
+    "park": "منتزه",
+    "nature_reserve": "محمية طبيعية",
+    "beach": "شاطئ",
+    "beach_resort": "منتجع ساحلي",
+    "marina": "مرسى",
+    "zoo": "حديقة حيوان",
+    "theme_park": "مدينة ملاهٍ",
+    "gallery": "معرض",
+    "place_of_worship": "مكان عبادة",
+    "mosque": "مسجد",
+    "restaurant": "مطعم",
+    "cafe": "مقهى",
+    "fast_food": "وجبات سريعة",
+    "bar": "حانة",
+    "hotel": "فندق",
+    "hostel": "نزل",
+    "guest_house": "دار ضيافة",
+    "apartment": "شقة",
+    "camp_site": "مخيم",
+    "activity": "نشاط",
+    "leisure": "ترفيه",
+    "place": "مكان",
+}
+_DARIJA_CATEGORY_LABELS = {
+    "museum": "mte7af",
+    "attraction": "ma3lam siyahi",
+    "monument": "monument",
+    "historic": "blasa tarikhiya",
+    "garden": "jnan",
+    "park": "parc",
+    "beach": "b7ar",
+    "restaurant": "mat3am",
+    "cafe": "9ahwa",
+    "hotel": "funduq",
+    "hostel": "auberge",
+    "activity": "nchate",
+    "place": "blasa",
+}
 
 
 def category_label(category: str | None, language: str = "fr") -> str:
     """Traduit une catégorie OSM technique en libellé voyageur lisible."""
     key = normalize_name_key(category)
     labels = _CATEGORY_LABELS.get(key, _UNKNOWN_CATEGORY_LABELS)
-    return labels[1] if language == "en" else labels[0]
+    if language == "en":
+        return labels[1]
+    if language == "ar":
+        return _ARABIC_CATEGORY_LABELS.get(key, "مكان سياحي")
+    if language == "darija":
+        return _DARIJA_CATEGORY_LABELS.get(key, "blasa siyahiya")
+    return labels[0]
 
 
 def display_place_name(name: str | None) -> str:
@@ -182,6 +253,10 @@ def short_place_description(place: dict[str, Any], language: str = "fr") -> str:
         city_text = strip_non_latin(city)
         if language == "en":
             return f"{label.capitalize()} in {city_text}."
+        if language == "ar":
+            return f"{label} في {city_text}."
+        if language == "darija":
+            return f"{label.capitalize()} fـ {city_text}."
         return f"{label.capitalize()} à {city_text}."
     return f"{label.capitalize()}."
 
@@ -199,8 +274,13 @@ def format_place_entry(
 
     details: list[str] = []
     if place.get("cuisine"):
+        cuisine_prefix = {
+            "en": "Cuisine: ",
+            "ar": "المطبخ: ",
+            "darija": "lmakla: ",
+        }.get(language, "Cuisine : ")
         details.append(
-            ("Cuisine : " if language != "en" else "Cuisine: ")
+            cuisine_prefix
             + strip_non_latin(str(place["cuisine"]))
         )
     if place.get("price"):
@@ -208,18 +288,30 @@ def format_place_entry(
         currency = place.get("price_currency")
         if currency and currency not in price_text:
             price_text = f"{price_text} {currency}"
-        details.append(
-            ("Prix indiqué : " if language != "en" else "Listed price: ")
-            + price_text
-        )
+        price_prefix = {
+            "en": "Listed price: ",
+            "ar": "السعر المذكور: ",
+            "darija": "taman li mktoub: ",
+        }.get(language, "Prix indiqué : ")
+        details.append(price_prefix + price_text)
     if place.get("opening_hours"):
+        hours_prefix = {
+            "en": "Opening hours: ",
+            "ar": "ساعات العمل: ",
+            "darija": "sa3at lkhdma: ",
+        }.get(language, "Horaires : ")
         details.append(
-            ("Horaires : " if language != "en" else "Opening hours: ")
+            hours_prefix
             + strip_non_latin(str(place["opening_hours"]))
         )
     if place.get("availability"):
+        availability_prefix = {
+            "en": "Availability: ",
+            "ar": "التوافر: ",
+            "darija": "wach kayn: ",
+        }.get(language, "Disponibilité : ")
         details.append(
-            ("Disponibilité : " if language != "en" else "Availability: ")
+            availability_prefix
             + strip_non_latin(str(place["availability"]))
         )
     if details:
@@ -227,11 +319,20 @@ def format_place_entry(
 
     address = place_address(place)
     if address:
-        prefix = "Adresse : " if language != "en" else "Address: "
+        prefix = {
+            "en": "Address: ",
+            "ar": "العنوان: ",
+            "darija": "l3onwan: ",
+        }.get(language, "Adresse : ")
         lines.append(f"   {prefix}{address}")
     gps = place_gps(place)
     if gps:
-        lines.append(f"   GPS : {gps}" if language != "en" else f"   GPS: {gps}")
+        gps_prefix = {
+            "en": "GPS: ",
+            "ar": "الإحداثيات: ",
+            "darija": "GPS: ",
+        }.get(language, "GPS : ")
+        lines.append(f"   {gps_prefix}{gps}")
     return "\n".join(lines)
 
 

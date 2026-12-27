@@ -28,7 +28,12 @@ _BULLET_LABEL_RE = re.compile(r"^(?P<label>[^:]{2,70}?)\s*:\s*(?P<value>.+)$")
 _DIVIDER_RE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
 _HAS_LETTER_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ]")
 _PRICE_RE = re.compile(r"(?<![\w])(?:\d[\d\s.,]*\s?(?:MAD|EUR|USD|DH|€|\$))(?!\w)", re.IGNORECASE)
-_NOTICE_RE = re.compile(r"^(?P<label>à noter|attention|avertissement|important|conseil|estimation(?: indicative)?|budget(?: estimatif| indicatif)?)\s*:\s*(?P<body>.+)$", re.IGNORECASE)
+_NOTICE_RE = re.compile(
+    r"^(?P<label>à noter|attention|avertissement|important|conseil|note|"
+    r"ملاحظة|تنبيه|estimation(?: indicative)?|budget(?: estimatif| indicatif)?)"
+    r"\s*:\s*(?P<body>.+)$",
+    re.IGNORECASE,
+)
 
 _TITLE_PREFIXES = ("programme indicatif", "estimation budgétaire")
 _LEAD_PREFIXES = ("voici", "je ", "vous ", "n'hésitez")

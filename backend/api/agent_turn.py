@@ -36,6 +36,11 @@ EMPTY_RESPONSE_FALLBACK = (
 AgentRunner = Callable[..., dict[str, Any]]
 
 
+def response_text(state: dict[str, Any]) -> str:
+    """Retourne une réponse utilisateur non vide pour toutes les routes agent."""
+    return str(state.get("response") or "").strip() or EMPTY_RESPONSE_FALLBACK
+
+
 def intent_value(state: dict[str, Any]) -> str:
     """Retourne l'intention sous forme de chaîne sérialisable."""
     intent = state.get("intent", Intent.GENERAL)
@@ -64,7 +69,7 @@ def build_agent_response(
         analysis_source=str(state.get("analysis_source", "rules")),
         entities=entities,
         places=state.get("places") or [],
-        response=str(state.get("response") or ""),
+        response=response_text(state),
         steps=state.get("steps") or [],
         program=_structured(state, "program"),
         budget_report=_structured(state, "budget_report"),
@@ -145,9 +150,7 @@ def execute_agent_turn(
         conversation_id=conversation.id,
     )
 
-    response_text = str(state.get("response") or "").strip()
-    if not response_text:
-        response_text = EMPTY_RESPONSE_FALLBACK
+    answer = response_text(state)
 
     entities = state.get("entities") or {}
     if not isinstance(entities, dict):
@@ -164,7 +167,7 @@ def execute_agent_turn(
         db,
         conversation,
         role="assistant",
-        content=response_text,
+        content=answer,
         details=build_message_details(state, thread_id=thread_id),
     )
     add_history_entry(
@@ -172,7 +175,7 @@ def execute_agent_turn(
         user_id=user.id,
         activity_type=intent_value(state),
         request=query,
-        response=response_text,
+        response=answer,
         destination=destination if isinstance(destination, str) else None,
     )
     db.commit()
