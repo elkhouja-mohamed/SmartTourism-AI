@@ -14,7 +14,7 @@ from frontend.components.budget_view import render_budget_summary
 from frontend.components.feedback import render_api_error
 from frontend.components.icons import lucide_icon
 from frontend.components.itinerary import render_itinerary
-from frontend.components.map_view import render_map
+from frontend.components.map_view import render_planning_map
 from frontend.components.transport_view import render_transport_search
 from frontend.views.agent_chat import (
     _render_message as _render_chat_message,
@@ -220,11 +220,12 @@ def _render_plan(
         render_itinerary(program, source_key="planning_itinerary_sources")
 
     with tab_map:
-        render_map(
+        render_planning_map(
             plan.get("places") or [],
             program,
+            destination=str(program.get("destination") or ""),
             key="planning_map",
-            height=540,
+            height=620,
         )
 
     with tab_budget:
@@ -338,7 +339,7 @@ def _render_plan(
             st.info("Aucune conversation n’est associée à ce plan.")
 
     with tab_transport:
-        render_transport_search(program)
+        render_transport_search()
 
     with tab_weather:
         from frontend.components.weather_view import render_weather

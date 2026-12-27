@@ -101,29 +101,37 @@ def render_budget_summary(
         if budget is not None and reference_total is not None and not unknown
         else None
     )
-    remaining_label = "Budget restant"
-    remaining_value = remaining
-    remaining_is_estimate = report.get("remaining_status") == "estimated"
-    if remaining_value is None and pedagogical_remaining is not None:
-        remaining_label = "Budget restant approximatif"
-        remaining_value = pedagogical_remaining
-        remaining_is_estimate = True
-
-    col_total, col_estimate, col_budget, col_remaining = st.columns(4)
-    col_total.metric(
-        "Total des coûts connus",
-        _format_amount(known_total, currency) if known_total is not None else "—",
+    approximate_total = (
+        pedagogical_total
+        if pedagogical_total is not None
+        else reference_total
     )
-    col_estimate.metric(
-        "Dont estimations sourcées",
-        _format_amount(estimate_total, currency) if estimate_total is not None else "Aucune",
+    remaining_value = (
+        budget - approximate_total
+        if budget is not None and approximate_total is not None
+        else remaining
+    )
+    remaining_is_estimate = (
+        pedagogical_total is not None
+        or report.get("remaining_status") == "estimated"
+    )
+
+    col_total, col_budget, col_remaining = st.columns(3)
+    col_total.metric(
+        "Total approximatif",
+        (
+            ("≈ " if pedagogical_total is not None else "")
+            + _format_amount(approximate_total, currency)
+            if approximate_total is not None
+            else "Indisponible"
+        ),
     )
     col_budget.metric(
         "Budget défini",
         _format_amount(budget, currency) if budget is not None else "Non précisé",
     )
     col_remaining.metric(
-        remaining_label,
+        "Budget restant",
         (
             ("≈ " if remaining_is_estimate else "")
             + _format_amount(remaining_value, currency)
@@ -139,14 +147,10 @@ def render_budget_summary(
     )
 
     if isinstance(pedagogical, dict) and pedagogical_total is not None:
-        estimate_label = (
-            "complète selon les hypothèses pédagogiques"
-            if pedagogical_complete
-            else "partielle selon les hypothèses pédagogiques"
-        )
-        st.info(
-            f"Total approximatif : ≈ {_format_amount(pedagogical_total, currency)} "
-            f"({estimate_label}). Cette estimation n'est pas un tarif sourcé."
+        estimate_label = "complète" if pedagogical_complete else "partielle"
+        st.caption(
+            f"Estimation pédagogique {estimate_label}, basée sur les hypothèses "
+            "détaillées ci-dessous; ce ne sont pas des tarifs sourcés."
         )
     elif report.get("pedagogical_estimate_error"):
         st.warning(str(report["pedagogical_estimate_error"]))
@@ -266,7 +270,7 @@ def render_budget_summary(
                                    border-radius:50%;background:{color}"></span>
                       {label}
                     </span>
-                    <span>{display_value} · {share_pct}% des prix trouvés</span>
+                    <span>{display_value} · {share_pct}% du total approximatif</span>
                   </div>
                   <div style="height:8px;background:#e2e8f0;border-radius:999px;
                               overflow:hidden;margin-top:3px">

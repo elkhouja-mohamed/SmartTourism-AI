@@ -99,16 +99,16 @@ def test_pedagogical_estimate_uses_duration_travelers_and_keeps_source_total_sep
     assert report["known_total"] == 0.0
     assert report["estimated_total"] == 0.0
     assert report["estimated_price_items"] == []
-    assert estimate["assumed_total"] == 5190.0
-    assert estimate["total"] == 5190.0
-    assert estimate["remaining"] == -3190.0
+    assert estimate["assumed_total"] == 6390.0
+    assert estimate["total"] == 6390.0
+    assert estimate["remaining"] == -4390.0
     assert estimate["complete"] is True
     assert report["pedagogical_breakdown"] == {
         "lodging": 3000.0,
         "food": 1440.0,
         "activities": 600.0,
-        "transport": 150.0,
-        "other": 0.0,
+        "transport": 450.0,
+        "other": 900.0,
     }
 
 
@@ -131,8 +131,8 @@ def test_pedagogical_estimate_converts_mad_assumptions_to_selected_currency(monk
         items=[{"name": "Restaurant", "category": "restaurant", "price": None}],
     )
 
-    assert report["pedagogical_estimate"]["total"] == 82.0
-    assert report["pedagogical_estimate"]["remaining"] == 18.0
+    assert report["pedagogical_estimate"]["total"] == 112.0
+    assert report["pedagogical_estimate"]["remaining"] == -12.0
     assert report["pedagogical_estimate"]["exchange_source_url"] == (
         "https://rates.example/latest"
     )
@@ -155,7 +155,7 @@ def test_pedagogical_estimate_keeps_partial_balance_unavailable(monkeypatch):
     )
 
 
-def test_partial_pedagogical_estimate_does_not_claim_a_complete_remaining_balance():
+def test_estimate_includes_transport_and_other_allowances_for_unknown_expenses():
     report = calculate_planning_budget(
         "Marrakech",
         days=3,
@@ -168,9 +168,11 @@ def test_partial_pedagogical_estimate_does_not_claim_a_complete_remaining_balanc
         ],
     )
 
-    assert report["pedagogical_estimate"]["assumed_total"] == 1480.0
-    assert report["pedagogical_estimate"]["complete"] is False
-    assert report["pedagogical_estimate"]["remaining"] is None
+    assert report["pedagogical_breakdown"]["transport"] == 150.0
+    assert report["pedagogical_breakdown"]["other"] == 300.0
+    assert report["pedagogical_estimate"]["assumed_total"] == 1930.0
+    assert report["pedagogical_estimate"]["complete"] is True
+    assert report["pedagogical_estimate"]["remaining"] == -930.0
 
 
 def test_budget_breakdown_categorizes_all_tool_categories():

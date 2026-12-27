@@ -16,6 +16,7 @@ _PEDAGOGICAL_RATES_MAD = {
     "food": 80.0,
     "activities": 100.0,
     "transport": 25.0,
+    "other": 50.0,
 }
 
 _CATEGORY_ALIASES: dict[str, tuple[str, ...]] = {
@@ -228,6 +229,14 @@ def calculate_planning_budget(
         and int(days) > 1
     ):
         estimate_counts["lodging"] = 1
+    estimate_counts["transport"] = max(
+        estimate_counts.get("transport", 0),
+        max(1, int(days)),
+    )
+    estimate_counts["other"] = max(
+        estimate_counts.get("other", 0),
+        max(1, int(days)),
+    )
 
     if estimate_counts:
         traveler_count = max(1, min(9, int(adults or 1)))
@@ -249,8 +258,23 @@ def calculate_planning_budget(
                     if not nights:
                         continue
                     quantity = ceil(traveler_count / 2) * nights
+                elif category in {"transport", "other"}:
+                    quantity = count * traveler_count
                 else:
                     quantity = count * traveler_count
+                if category in {"transport", "other"}:
+                    expected_amount = (
+                        _PEDAGOGICAL_RATES_MAD[category]
+                        * quantity
+                        * rate_to_currency
+                    )
+                    pedagogical_breakdown[category] = max(
+                        0.0,
+                        expected_amount - breakdown[category],
+                    )
+                    estimate_quantities[category] = quantity
+                    covered_items += missing_by_category[category]
+                    continue
                 estimate_quantities[category] = quantity
                 pedagogical_breakdown[category] = (
                     _PEDAGOGICAL_RATES_MAD[category]
@@ -275,7 +299,7 @@ def calculate_planning_budget(
                 "complete": estimate_complete,
                 "remaining": (
                     round(float(budget) - known_total - assumed_total, 2)
-                    if budget is not None and estimate_complete
+                    if budget is not None
                     else None
                 ),
                 "items": [
@@ -293,7 +317,8 @@ def calculate_planning_budget(
                     "Hébergement : 500 MAD par chambre et par nuit, deux voyageurs par chambre; nuits = jours - 1.",
                     "Restauration : 80 MAD par voyageur et par jour (un repas); les repas déjà tarifés sont déduits.",
                     "Activités : 100 MAD par voyageur et par visite/activité planifiée.",
-                    "Transport : 25 MAD par voyageur et par trajet non tarifé.",
+                    "Transport : enveloppe de 25 MAD par voyageur et par jour; les coûts déjà tarifés sont déduits.",
+                    "Autres dépenses : enveloppe de 50 MAD par voyageur et par jour; les coûts déjà tarifés sont déduits.",
                 ],
                 "note": (
                     "Hypothèses pédagogiques non sourcées, à remplacer par les tarifs réels."

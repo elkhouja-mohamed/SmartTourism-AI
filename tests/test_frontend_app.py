@@ -647,13 +647,48 @@ def test_dashboard_renders_stats_latest_plan_and_map():
         assert any("Jardin Majorelle" in value for value in markdown_values)
         assert any("Dernier itinéraire" in item.value for item in at.subheader)
         assert any(
-            "Total des coûts connus" == metric.label for metric in at.metric
+            "Total approximatif" == metric.label for metric in at.metric
         )
         folium_mock.assert_called_once()
         assert any(
             button.key == "dashboard_open_plan_conversation"
             for button in at.button
         )
+
+
+def test_planning_map_panel_shows_destination_and_map_summary(monkeypatch):
+    from frontend.components import map_view
+
+    monkeypatch.setattr(map_view, "st_folium", lambda *args, **kwargs: None)
+    at = AppTest.from_string(
+        """
+from frontend.components.map_view import render_planning_map
+
+render_planning_map(
+    places=[
+        {"name": "Jardin Majorelle", "category": "garden", "latitude": 31.6415, "longitude": -8.0031},
+        {"name": "Palais Bahia", "category": "museum", "latitude": 31.6215, "longitude": -7.9834},
+    ],
+    program={
+        "destination": "Marrakech",
+        "items": [
+            {"day": 1, "travel_legs": [{"from_name": "A", "to_name": "B"}]},
+            {"day": 2, "travel_legs": []},
+        ],
+    },
+    destination="Marrakech",
+    key="planning_map",
+)
+"""
+    ).run()
+
+    assert not at.exception
+    assert any("Explorer Marrakech" in item.value for item in at.markdown)
+    metrics = {metric.label: metric.value for metric in at.metric}
+    assert metrics["Lieux géolocalisés"] == "2"
+    assert metrics["Jours planifiés"] == "2"
+    assert metrics["Trajets renseignés"] == "1"
+    assert any("planning-map-category-chip" in item.value for item in at.markdown)
 
 
 def test_planning_page_submits_form_and_renders_itinerary_and_budget():
@@ -739,16 +774,18 @@ render_budget_summary({
     "missing_price_items": ["Restaurant"],
     "unknown_expenses": ["Restaurant"],
     "breakdown": {"lodging": 0, "food": 0, "activities": 0, "transport": 0, "other": 0},
-    "pedagogical_breakdown": {"lodging": 0, "food": 480, "activities": 0, "transport": 0, "other": 0},
+    "pedagogical_breakdown": {"lodging": 0, "food": 480, "activities": 0, "transport": 150, "other": 300},
     "breakdown_missing": {"lodging": 0, "food": 1, "activities": 0, "transport": 0, "other": 0},
     "pedagogical_estimate": {
         "currency": "MAD",
-        "total": 480,
-        "assumed_total": 480,
+        "total": 930,
+        "assumed_total": 930,
         "complete": True,
-        "remaining": 1520,
+        "remaining": 1070,
         "items": [
-            {"category": "food", "unit_rate_mad": 80, "quantity": 6, "amount": 480, "currency": "MAD"}
+            {"category": "food", "unit_rate_mad": 80, "quantity": 6, "amount": 480, "currency": "MAD"},
+            {"category": "transport", "unit_rate_mad": 25, "quantity": 6, "amount": 150, "currency": "MAD"},
+            {"category": "other", "unit_rate_mad": 50, "quantity": 6, "amount": 300, "currency": "MAD"}
         ],
         "assumptions": ["80 MAD par voyageur et restaurant planifié."],
         "note": "Hypothèse pédagogique non sourcée.",
@@ -759,10 +796,10 @@ render_budget_summary({
 
     assert not at.exception
     metrics = {metric.label: metric.value for metric in at.metric}
-    assert metrics["Total des coûts connus"] == "0 MAD"
-    assert metrics["Dont estimations sourcées"] == "Aucune"
-    assert metrics["Budget restant approximatif"] == "≈ 1 520 MAD"
-    assert any("Total approximatif" in item.value for item in at.info)
+    assert metrics["Total approximatif"] == "≈ 930 MAD"
+    assert "Dont estimations sourcées" not in metrics
+    assert metrics["Budget restant"] == "≈ 1 070 MAD"
+    assert any("Estimation pédagogique" in item.value for item in at.caption)
 
 
 def test_budget_nav_tab_removed_and_legacy_budget_nav_redirects_to_planning():

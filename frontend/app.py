@@ -41,12 +41,29 @@ _CSS = """
         background: linear-gradient(135deg, #f4fbfa 0%, #eef4ff 100%);
         background-attachment: fixed;
     }
-    /* Masquer la barre d'outils Streamlit (Stop, Deploy, menu) */
-    [data-testid="stHeader"],
-    [data-testid="stToolbar"],
+    /* Masquer les éléments sans masquer le bouton natif de la barre latérale. */
     [data-testid="stDecoration"],
     [data-testid="stStatusWidget"] {
         display: none !important;
+    }
+    [data-testid="stHeader"] {
+        display: block !important;
+        height: 0 !important;
+        min-height: 0 !important;
+        overflow: visible !important;
+        background: transparent !important;
+    }
+    [data-testid="stToolbar"] {
+        visibility: hidden !important;
+    }
+    [data-testid="stToolbar"] [data-testid="stExpandSidebarButton"] {
+        visibility: visible !important;
+    }
+    [data-testid="stExpandSidebarButton"] {
+        position: fixed !important;
+        top: 0.75rem !important;
+        left: 0.75rem !important;
+        z-index: 100001 !important;
     }
     .block-container {
         padding-top: 1.75rem !important;
@@ -1666,47 +1683,6 @@ _CSS = """
         font-size: 0.82rem;
         line-height: 1.55;
     }
-    .st-key-planning_transport_search_form {
-        padding: 1rem 1.1rem 0.8rem;
-        border: 1px solid #e0ebe9;
-        border-radius: 18px;
-        background: rgba(255, 255, 255, 0.94);
-        box-shadow: 0 7px 22px rgba(15, 61, 62, 0.045);
-    }
-    .transport-query-summary {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 0.45rem;
-        margin: 1rem 0 0.7rem;
-        padding: 0.8rem 0.9rem;
-        border: 1px solid #dcebe8;
-        border-radius: 14px;
-        background: #f8fcfb;
-    }
-    .transport-query-summary > span {
-        display: inline-flex;
-        align-items: center;
-        gap: 0.32rem;
-        padding: 0.28rem 0.55rem;
-        border-radius: 9px;
-        background: #ffffff;
-        color: #194e4b;
-        font-size: 0.78rem;
-        font-weight: 650;
-    }
-    .transport-query-summary .lucide {
-        color: #0f766e;
-    }
-    .transport-query-summary .transport-query-arrow {
-        padding: 0.2rem;
-        background: transparent;
-    }
-    .transport-query-summary .transport-query-detail {
-        margin-left: auto;
-        color: #607572;
-        font-weight: 550;
-    }
     .transport-provider-card {
         min-height: 13.5rem;
         margin-bottom: 0.65rem;
@@ -1753,24 +1729,6 @@ _CSS = """
         font-size: 0.77rem;
         line-height: 1.5;
     }
-    .transport-provider-facts {
-        display: grid;
-        gap: 0.3rem;
-        margin-top: 0.75rem;
-        padding-top: 0.65rem;
-        border-top: 1px solid #e8f0ee;
-        color: #647875;
-        font-size: 0.72rem;
-    }
-    .transport-provider-facts span {
-        display: flex;
-        justify-content: space-between;
-        gap: 0.5rem;
-    }
-    .transport-provider-facts strong {
-        color: #8a5a15;
-        font-weight: 700;
-    }
     .st-key-planning_response_budget_card [data-testid="stMetric"] {
         min-height: 6rem;
         padding: 0.75rem 0.85rem;
@@ -1809,6 +1767,95 @@ _CSS = """
         width: 1rem;
         height: 1rem;
         color: #b45309;
+    }
+    .st-key-planning_map_panel {
+        padding: 1rem 1rem 0.8rem;
+        border: 1px solid rgba(15, 118, 110, 0.15);
+        border-radius: 20px;
+        background: linear-gradient(145deg, rgba(255,255,255,0.98), rgba(248,252,251,0.96));
+        box-shadow: 0 10px 28px rgba(15, 61, 62, 0.07);
+    }
+    .planning-map-heading {
+        display: flex;
+        align-items: center;
+        gap: 0.8rem;
+        margin: 0.1rem 0 0.65rem;
+    }
+    .planning-map-heading-icon {
+        display: inline-flex;
+        flex: 0 0 auto;
+        align-items: center;
+        justify-content: center;
+        width: 2.8rem;
+        height: 2.8rem;
+        border: 1px solid #d7ece7;
+        border-radius: 15px;
+        background: linear-gradient(135deg, #e7f6f2, #eaf4ff);
+        color: #0f766e;
+    }
+    .planning-map-heading h3 {
+        margin: 0;
+        color: #0f3d3e;
+        font-size: 1.08rem;
+        font-weight: 760;
+        letter-spacing: -0.015em;
+    }
+    .planning-map-heading p {
+        margin: 0.18rem 0 0;
+        color: #647875;
+        font-size: 0.82rem;
+        line-height: 1.45;
+    }
+    .st-key-planning_map_panel [data-testid="stMetric"] {
+        min-height: 4.6rem;
+        padding: 0.65rem 0.8rem;
+        border: 1px solid #e4eeec;
+        border-radius: 14px;
+        background: rgba(255,255,255,0.92);
+        box-shadow: 0 3px 10px rgba(15, 61, 62, 0.035);
+    }
+    .st-key-planning_map_panel [data-testid="stMetricLabel"] {
+        color: #607572;
+        font-size: 0.73rem;
+        font-weight: 600;
+    }
+    .st-key-planning_map_panel [data-testid="stMetricValue"] {
+        color: #0f3d3e;
+        font-size: 1.2rem;
+        font-weight: 760;
+    }
+    .planning-map-category-list {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.42rem;
+        margin: 0.1rem 0 0.8rem;
+    }
+    .planning-map-category-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.38rem;
+        padding: 0.32rem 0.58rem;
+        border: 1px solid #e5eeec;
+        border-radius: 999px;
+        background: #ffffff;
+        color: #496461;
+        font-size: 0.72rem;
+        font-weight: 600;
+    }
+    .planning-map-category-chip i {
+        width: 0.55rem;
+        height: 0.55rem;
+        border-radius: 50%;
+        background: var(--map-category-color);
+    }
+    .planning-map-category-chip b {
+        color: #173f3d;
+        font-variant-numeric: tabular-nums;
+    }
+    .st-key-planning_map_panel iframe {
+        border: 1px solid #dfe9e7;
+        border-radius: 16px;
+        box-shadow: 0 5px 16px rgba(15, 61, 62, 0.07);
     }
     /* Onglets */
     .stTabs [data-baseweb="tab-list"] {
@@ -2360,19 +2407,12 @@ _CSS = """
             padding: 0.85rem;
             border-radius: 15px;
         }
-        .st-key-planning_transport_search_form {
-            padding: 0.8rem 0.7rem 0.55rem;
-            border-radius: 15px;
-        }
         .transport-provider-card {
             min-height: auto;
             padding: 0.85rem;
         }
         .transport-provider-card p {
             min-height: 0;
-        }
-        .transport-query-summary .transport-query-detail {
-            margin-left: 0;
         }
         .planning-conversation-heading {
             margin-top: 1.15rem;

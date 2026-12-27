@@ -7,12 +7,15 @@ légende, popups détaillés et tracés des déplacements de chaque journée.
 
 from __future__ import annotations
 
+from html import escape
 from typing import Any
 
 import folium
 import streamlit as st
+from folium.plugins import Fullscreen
 from streamlit_folium import st_folium
 
+from frontend.components.icons import lucide_icon
 from tools.routing import normalize_routing_url
 
 # (libellé, couleur, icône FontAwesome)
@@ -226,12 +229,28 @@ def build_map(
         longitudes = [float(place["longitude"]) for place in map_places]
         center = (sum(latitudes) / len(latitudes), sum(longitudes) / len(longitudes))
 
+    map_zoom = max(zoom, 15) if len(map_places) == 1 else zoom
     fmap = folium.Map(
         location=list(center),
-        zoom_start=zoom,
+        zoom_start=map_zoom,
         tiles="OpenStreetMap",
         control_scale=True,
     )
+    if len(map_places) > 1:
+        fmap.fit_bounds(
+            [
+                [
+                    min(float(place["latitude"]) for place in map_places),
+                    min(float(place["longitude"]) for place in map_places),
+                ],
+                [
+                    max(float(place["latitude"]) for place in map_places),
+                    max(float(place["longitude"]) for place in map_places),
+                ],
+            ],
+            padding=(28, 28),
+            max_zoom=15,
+        )
 
     groups: dict[str, folium.FeatureGroup] = {}
     counts: dict[str, int] = {}
@@ -285,7 +304,8 @@ def build_map(
             tooltip=f"Itinéraire du jour {day}",
         ).add_to(fmap)
 
-    folium.LayerControl(collapsed=False).add_to(fmap)
+    folium.LayerControl(collapsed=True).add_to(fmap)
+    Fullscreen(position="topright").add_to(fmap)
 
     # Leaflet limite la hauteur du panneau des calques en la fixant au moment
     # de l'ouverture : dans une iframe Streamlit, la hauteur calculée peut être
@@ -296,6 +316,33 @@ def build_map(
       .leaflet-control-layers-expanded {
         max-width: 250px;
         font-family: system-ui, sans-serif;
+        border: 1px solid rgba(15, 61, 62, 0.12);
+        border-radius: 12px;
+        box-shadow: 0 8px 24px rgba(15, 61, 62, 0.16);
+      }
+      .leaflet-control-zoom,
+      .leaflet-control-fullscreen,
+      .leaflet-control-layers {
+        border: 1px solid rgba(15, 61, 62, 0.12) !important;
+        border-radius: 11px !important;
+        overflow: hidden;
+        box-shadow: 0 4px 14px rgba(15, 61, 62, 0.12) !important;
+      }
+      .leaflet-control-zoom a,
+      .leaflet-control-fullscreen a,
+      .leaflet-control-layers-toggle {
+        width: 34px !important;
+        height: 34px !important;
+        line-height: 34px !important;
+        color: #164e4a !important;
+      }
+      .leaflet-popup-content-wrapper {
+        border-radius: 12px;
+        box-shadow: 0 8px 24px rgba(15, 61, 62, 0.18);
+      }
+      .leaflet-popup-content {
+        margin: 13px 15px;
+        font: 13px/1.55 system-ui, sans-serif;
       }
       .leaflet-control-layers-expanded .leaflet-control-layers-list {
         height: auto !important;
@@ -326,20 +373,89 @@ def build_map(
         f"<span style='width:12px;height:12px;border-radius:50%;"
         f"background:{color};display:inline-block'></span>"
         f"<span>{label}</span></div>"
-        for label, color, _icon in CATEGORY_STYLES.values()
+        for key, (label, color, _icon) in CATEGORY_STYLES.items()
+        if counts[key]
     )
     legend = f"""
     <div style="position:fixed;bottom:18px;left:18px;z-index:9999;
-                background:rgba(255,255,255,0.94);padding:10px 12px;
-                border-radius:10px;box-shadow:0 2px 10px rgba(15,61,62,0.18);
-                font:12px/1.5 system-ui,sans-serif;color:#0f3d3e">
-      <div style="font-weight:700;margin-bottom:4px">Légende</div>
+                background:rgba(255,255,255,0.96);padding:12px 14px;
+                border:1px solid rgba(15,61,62,0.10);border-radius:13px;
+                box-shadow:0 8px 24px rgba(15,61,62,0.14);
+                font:12px/1.55 system-ui,sans-serif;color:#0f3d3e">
+      <div style="font-weight:750;letter-spacing:.01em;margin-bottom:6px">Légende</div>
       {legend_rows}
-      <div style="margin-top:6px;color:#64748b">Lignes = déplacements du jour</div>
+      <div style="margin-top:7px;padding-top:6px;border-top:1px solid #e8f0ee;
+                  color:#64748b">Lignes colorées = itinéraire du jour</div>
     </div>
     """
     fmap.get_root().html.add_child(folium.Element(legend))
     return fmap
+
+
+def render_planning_map(
+    places: list[dict[str, Any]] | None,
+    program: dict[str, Any] | None = None,
+    *,
+    destination: str | None = None,
+    key: str,
+    height: int = 620,
+) -> None:
+    """Affiche la carte d'un séjour avec un en-tête et des repères synthétiques."""
+    map_places = collect_map_places(places, program)
+    days = [
+        day for day in (program or {}).get("items") or [] if isinstance(day, dict)
+    ]
+    route_count = sum(
+        len(day.get("travel_legs") or [])
+        for day in days
+        if isinstance(day.get("travel_legs"), list)
+    )
+    category_counts: dict[str, int] = {}
+    for place in map_places:
+        category = str(place.get("_map_category") or "other")
+        category_counts[category] = category_counts.get(category, 0) + 1
+
+    safe_destination = escape(str(destination or (program or {}).get("destination") or "votre séjour"))
+    with st.container(border=True, key=f"{key}_panel"):
+        st.markdown(
+            f'<div class="planning-map-heading">'
+            f'<span class="planning-map-heading-icon">{lucide_icon("map", size=21)}</span>'
+            f'<div><h3>Explorer {safe_destination}</h3>'
+            f'<p>Retrouvez vos étapes, les lieux utiles et les trajets du séjour.</p>'
+            f"</div></div>",
+            unsafe_allow_html=True,
+        )
+        metric_places, metric_days, metric_routes = st.columns(3)
+        metric_places.metric("Lieux géolocalisés", len(map_places))
+        metric_days.metric("Jours planifiés", len(days))
+        metric_routes.metric("Trajets renseignés", route_count)
+
+        category_chips = "".join(
+            (
+                '<span class="planning-map-category-chip">'
+                f'<i style="--map-category-color:{color}"></i>'
+                f"{escape(label)} <b>{category_counts[key]}</b></span>"
+            )
+            for key, (label, color, _icon) in CATEGORY_STYLES.items()
+            if key in category_counts
+        )
+        if category_chips:
+            st.markdown(
+                f'<div class="planning-map-category-list">{category_chips}</div>',
+                unsafe_allow_html=True,
+            )
+
+        render_map(
+            places,
+            program,
+            key=key,
+            height=height,
+            zoom=13,
+        )
+        st.caption(
+            "Survolez un repère pour voir son nom, puis cliquez dessus pour "
+            "consulter les détails. Utilisez les calques pour filtrer les catégories."
+        )
 
 
 def render_map(

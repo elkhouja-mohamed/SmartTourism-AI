@@ -106,8 +106,9 @@ def test_build_map_contains_markers_routes_legend_and_osm_tiles():
 
     assert "OpenStreetMap" in html
     assert "Légende" in html
-    for label, _color, _icon in CATEGORY_STYLES.values():
-        assert label in html
+    assert CATEGORY_STYLES["nature"][0] in html
+    assert CATEGORY_STYLES["culture"][0] in html
+    assert CATEGORY_STYLES["shopping"][0] not in html
     assert "Jardin Majorelle" in html
     assert "Palais Bahia" in html
     assert "Le Jardin" in html
@@ -115,6 +116,9 @@ def test_build_map_contains_markers_routes_legend_and_osm_tiles():
     assert "Cours de cuisine" in html
     assert "Itinéraire du jour 1" in html
     assert "Itinéraire du jour 2" in html
+    assert "fitBounds" in html
+    assert "fullscreen" in html.lower()
+    assert "border-radius:13px" in html
     # Catégories sans lieu : le groupe n'est pas ajouté à la carte.
     layer_names = [
         getattr(layer, "layer_name", None)
@@ -124,6 +128,13 @@ def test_build_map_contains_markers_routes_legend_and_osm_tiles():
     assert "Hébergements" in layer_names
     assert "Activités & loisirs" in layer_names
     assert "Shopping & marchés" not in layer_names
+
+
+def test_build_map_zooms_to_single_place():
+    fmap = build_map([PLACES[0]], None)
+
+    assert fmap is not None
+    assert fmap.options["zoom"] == 15
 
 
 def test_build_map_accepts_explicit_center_without_places():

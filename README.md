@@ -165,12 +165,12 @@ reconnexion.
 - `calculate_trip_budget` distingue les prix explicites (`known_total`), les éléments sans
   prix (`missing_price_items`) et l'estimation indicative séparée
   (`indicative_estimate`, `indicative_status`).
-- La planification ajoute une estimation pédagogique séparée pour les postes sans prix :
+- La planification garde les prix sourcés séparés et affiche un total approximatif pédagogique :
   hébergement 500 MAD/chambre/nuit (2 voyageurs/chambre), restauration 80 MAD/voyageur/
-  jour pour un repas, activité 100 MAD/voyageur/visite et transport 25 MAD/voyageur/trajet.
-  Elle utilise la durée et le nombre de voyageurs, reste marquée non sourcée et ne change
-  jamais le total strict, les estimations Tavily ni le statut de validation. Le solde
-  approximatif n'est affiché que si tous les postes manquants sont couverts par ces hypothèses.
+  jour pour un repas, activité 100 MAD/voyageur/visite, transport 25 MAD/voyageur/jour et
+  autres dépenses 50 MAD/voyageur/jour. Elle utilise la durée et le nombre de voyageurs,
+  reste marquée non sourcée et ne change jamais le total strict, les estimations Tavily ni
+  le statut de validation. Le solde approximatif suit budget défini moins total approximatif.
   Une autre monnaie nécessite un taux de conversion disponible.
 - Chaque prix peut porter sa provenance : `price_source`, `price_source_name`,
   `price_source_url`, `price_retrieved_at`, `price_reliability` (`official`,
