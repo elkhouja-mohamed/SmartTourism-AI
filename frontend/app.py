@@ -619,6 +619,33 @@ _CSS = """
         border-radius: 18px 18px 18px 7px;
         background: linear-gradient(155deg, #ffffff 0%, #f8fcfb 100%);
     }
+    .st-key-chat_thread [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) .resp-content {
+        max-width: 76ch;
+        gap: 0.62rem;
+        font-size: 0.94rem;
+        line-height: 1.68;
+    }
+    .st-key-chat_thread [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) .resp-title {
+        margin-top: 0.18rem;
+        padding: 0.55rem 0.78rem;
+        border: 1px solid rgba(15, 118, 110, 0.12);
+        border-left: 3px solid #0f766e;
+        border-radius: 10px;
+        background: linear-gradient(110deg, #f0faf7, #f8fcfb);
+        font-size: clamp(1rem, 1.6vw, 1.13rem);
+        line-height: 1.4;
+    }
+    .st-key-chat_thread [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) .resp-subtitle {
+        margin-top: 0.12rem;
+        color: #155e57;
+        font-size: 0.9rem;
+    }
+    .st-key-chat_thread [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"]) .resp-divider {
+        height: 1px;
+        margin: 0.08rem 0;
+        border: 0;
+        background: linear-gradient(90deg, rgba(15, 118, 110, 0.18), rgba(15, 118, 110, 0.03));
+    }
     .st-key-chat_thread [data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {
         max-width: min(78%, 680px);
         border-radius: 18px 18px 5px 18px;
